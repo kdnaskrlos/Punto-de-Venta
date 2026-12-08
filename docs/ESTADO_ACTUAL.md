@@ -1,6 +1,6 @@
 # Estado actual del Punto de Venta Comic Shop
 
-- **Actualizado el 27-11-2026.** El POS oficial sirve **v2.43.2** en GitHub Pages desde el commit estático `60b21c4582ef9957a1362e324837d61deeeccae8`. [POS oficial](https://kdnaskrlos.github.io/Punto-de-Venta/) · [Publicación](https://github.com/kdnaskrlos/Punto-de-Venta/commit/60b21c4582ef9957a1362e324837d61deeeccae8)
+- **Actualizado el 08-12-2026 (ronda documental; publicación registrada del 27-11-2026).** El POS oficial sirve **v2.43.2** en GitHub Pages desde el commit estático `60b21c4582ef9957a1362e324837d61deeeccae8`. [POS oficial](https://kdnaskrlos.github.io/Punto-de-Venta/) · [Publicación](https://github.com/kdnaskrlos/Punto-de-Venta/commit/60b21c4582ef9957a1362e324837d61deeeccae8)
 - **Código fuente.** El PR #21 se integró en `main` mediante `f1a5ad7`. Las próximas sesiones parten de `main` y de v2.43.2 en producción. [PR #21](https://github.com/kdnaskrlos/Punto-de-Venta/pull/21) · [Versión](../js/version.js)
 - **Fase 1 cerrada.** El propietario confirmó pruebas satisfactorias en producción y la retirada de `piloto-v243` el 27/11/2026 según Cloud Shell. El POS oficial en GitHub Pages es la única aplicación operativa de referencia. [Bitácora](BITACORA.md)
 
@@ -63,7 +63,12 @@
 - **Resultados locales de 2.0.1.** 175 unitarias, 8 casos dirigidos de Firestore Emulator, 6 casos de apartados en Chromium y 7 comprobaciones PWA aprobados. Se reutilizó el disparador existente; la nueva cola se distingue de los pendientes históricos. [Emulador](../pruebas/firebase/cobros.cjs) · [Chromium](../pruebas/e2e/apartados.cjs) · [PR #27](https://github.com/kdnaskrlos/Punto-de-Venta/pull/27)
 - **CI de 2.0.1.** La ejecución 46091072291 aprobó unitarias, Chromium y PWA. Firestore Emulator obtuvo 38/43. El caso de 64 SKU cerraba prematuramente la app compartida de Firebase Admin. Fallaron cuatro pruebas de apartados y el cierre de la suite, que el ejecutor contabilizó por separado. Con un único cierre al final, en local pasaron 5/5 pruebas dirigidas y 42/42 de la suite completa. [CI anterior](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/46091072291) · [PR #27](https://github.com/kdnaskrlos/Punto-de-Venta/pull/27)
 - **CI de la corrección `c23f9e3`.** GitHub Actions confirmó 175/175 unitarias, 42/42 de Firestore Emulator y la aprobación de Chromium y PWA. [CI](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/46098291774)
-- **Siguiente acción.** Revisar el candidato 2.0.1 en GitHub. 2.0.2 queda pendiente de autorización y de acordar moneda, medio y caja para reintegros. Antes de cualquier publicación, verificar el presupuesto de los reversos actuales y conciliar colas de clientes anteriores. [Reglas](REGLAS_COMERCIALES.md#decisiones-aprobadas-para-los-reversos)
+- **CI posterior de 2.0.1.** GitHub Actions aprobó unitarias, Firestore Emulator, Chromium y PWA en `c23f9e3` y `87079e8`. PR #27 abierto, en borrador y sin integrar. [CI](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/46098843157)
+- **Siguiente acción.** Continuar con Codex la revisión dirigida de 2.0.1: reversos, activación independiente, compatibilidad de colas y concurrencia; no publicar. 2.0.2 queda pendiente de autorización y de acordar moneda, medio y caja para reintegros. [PR #27](https://github.com/kdnaskrlos/Punto-de-Venta/pull/27) · [Reglas](REGLAS_COMERCIALES.md#decisiones-aprobadas-para-los-reversos)
+
+## Regla aprobada para etapas futuras
+
+- **08/12/2026.** Retención de la comisión del vendedor hasta el pago íntegro de la prenda o pedido personalizado. Pendiente de especificación e implementación en 2.5, aplicación a crédito en 2.6 cuando corresponda y personalizados en fase 4. No altera la iteración actual ni la versión pública. [Regla aprobada](REGLAS_COMERCIALES.md#retención-de-comisiones-hasta-el-pago-íntegro)
 
 ## Reglas comerciales por confirmar
 

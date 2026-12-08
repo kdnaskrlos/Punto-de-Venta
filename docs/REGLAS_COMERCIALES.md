@@ -20,6 +20,14 @@ Las demás reglas vigentes ya documentadas se consultan en [AGENTS.md](../AGENTS
 | Al cancelar un apartado de ropa normal se devuelve íntegramente el dinero abonado. | Propietario, 27/11/2026, aprobación expresa de la consolidación. Moneda, medio de pago y caja se definirán antes de implementar 2.0.2. | [ESC-063](ESCENARIOS_COMERCIALES.md#esc-063) · [Plan](PLAN_MAESTRO.md#bloque-20-consolidacion) |
 | Al cancelar un pedido personalizado con tiempo, trabajo o materiales ya comprometidos, se podrá retener parte o todo el abono para recuperar esos costos conforme a las condiciones previamente acordadas. | Propietario, 27/11/2026. Alcance para fase 4. | [ESC-124](ESCENARIOS_COMERCIALES.md#esc-124) · [ESC-161](ESCENARIOS_COMERCIALES.md#esc-161) |
 
+## Retención de comisiones hasta el pago íntegro
+
+| Regla | Aprobación y alcance | Referencias |
+| --- | --- | --- |
+| La comisión del vendedor queda retenida y no disponible para liquidación hasta que el cliente termine de pagar la prenda o el pedido personalizado correspondiente. | Propietario, 08/12/2026, conversación de ChatGPT de reanudación del POS: «la comision del vendedor queda retenida hasta que el cliente termina de cancelar una prenda o pedido personalizado»; autorizó registrarla y definir su incorporación posteriormente. Regla futura aprobada, no implementada ni vigente en producción. Destino 2.5, aplicación a crédito en 2.6 cuando corresponda y personalizados en fase 4. | [ESC-009](ESCENARIOS_COMERCIALES.md#esc-009) · [ESC-044](ESCENARIOS_COMERCIALES.md#esc-044) · [ESC-157](ESCENARIOS_COMERCIALES.md#esc-157) |
+
+Pendientes antes de implementar: liberación por prenda individual o pedido completo, atribución si distintas personas registran y cobran, cancelaciones, reintegros, comisiones ya pagadas, excepciones, permisos y vigencia temporal. No modifica base de cálculo, tramos ni piso actuales. No se autoriza implementación ni aplicación retroactiva.
+
 ## Cómo registrar decisiones
 
 Cuando el propietario apruebe explícitamente una regla, registra la fecha, quién la aprobó, la fuente verificable, la vigencia, permisos, excepciones, escenarios vinculados y evidencia de implementación disponible. Si la aprobación cubre solo una parte, indica ese alcance. Si falta evidencia de aprobación, conserva la propuesta en el catálogo o el plan. Si una decisión se modifica, reemplaza o descarta, anota la fecha, motivo y enlace a la versión histórica y al acuerdo sucesor. Vincula aquí los acuerdos ya registrados en lugar de duplicarlos.

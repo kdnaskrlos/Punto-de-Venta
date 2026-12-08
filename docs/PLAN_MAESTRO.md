@@ -12,7 +12,7 @@ La fase 1 está **completada operativamente** en v2.43.2. La clasificación dist
 | **2.2 · Apartados avanzados** | Vencimientos, cambios de reserva, transferencia de titular y entrega. | Identidad local y política de abonos y vencimientos |
 | **2.3 · Acuerdos mayoristas** | Cotización, volumen pactado, precios, reposiciones, vigencia e incumplimientos. | Vínculos entre tickets, tramos y reglas aprobadas |
 | **2.4 · Cambios, devoluciones y garantías** | Operaciones vinculadas a la venta original con destino de stock y reintegro trazable. | Cantidades por línea, reversos y política de devolución |
-| **2.5 · Comisiones avanzadas** | Atribución, ajustes, liquidaciones y saldos históricos. | Devengo aprobado y vínculos con ventas, apartados o devoluciones según el caso |
+| **2.5 · Comisiones avanzadas** | Atribución, ajustes, liquidaciones, saldos históricos y retención hasta el pago íntegro. | Devengo aprobado y vínculos con ventas, apartados o devoluciones según el caso |
 | **2.6 · Créditos y cuentas por cobrar** | Cupo, vencimientos, cargos, abonos, reversos y estado de cuenta. | Identidad validada, libro de movimientos y política de crédito |
 | **2.7 · Proveedores y compras** | Compra, anticipo, recepción, costos atribuibles y cuenta por pagar. | Proveedor y documento identificados, stock y conciliación |
 | **2.8 · Caja y gestión financiera avanzada** | Conciliación electrónica, transferencias, gastos y movimientos de varias monedas. | Movimientos enlazados, autorizaciones y tasas históricas |
@@ -21,6 +21,8 @@ La fase 1 está **completada operativamente** en v2.43.2. La clasificación dist
 | **2.11 · Rediseño integral y unificación visual** | Armonizar las pantallas existentes con el Design System aprobado. | Prototipos aprobados y pruebas de regresión de los flujos vigentes |
 | **3 · Tienda Online** | Disponibilidad y reservas por canal con inventario compartido. | Política por canal y garantía contra doble reserva |
 | **4 · Integración de Pedidos Personalizados** | Cotización y diseño, taller, anticipos, entrega, identidad común y migración. | Permisos, fuentes de datos, conciliación y corte reversible |
+
+**Regla aprobada el 08/12/2026, pendiente de implementación:** retener la comisión hasta el pago íntegro de la prenda o pedido personalizado. Diseñar elegibilidad en 2.5, aplicar a crédito en 2.6 cuando corresponda y reutilizar en fase 4. Definir unidad de liberación, atribución y reversos antes de implementar; no ampliar 2.0.1. [Regla aprobada](REGLAS_COMERCIALES.md#retención-de-comisiones-hasta-el-pago-íntegro)
 
 Al implementar un bloque, habilita solo aquello cuyas dependencias ya estén aprobadas y disponibles. Por ejemplo, el reintegro por saldo a favor depende de 2.6, la comisión a crédito de un registro conciliable de deuda y los reportes de cada fuente financiera. La ficha de Clientes puede avanzar con ventas y apartados existentes. El ID común entre POS y Pedidos, la migración y las nuevas escrituras financieras quedan en sus bloques.
 

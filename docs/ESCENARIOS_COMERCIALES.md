@@ -43,7 +43,7 @@ Documento de planificación. Los escenarios 001–014 resumen el diagnóstico so
 - <a id="esc-006"></a> **ESC-006** [A/P] **Carritos mixtos, descuentos y devoluciones:** separar reglas por línea, validar autorizaciones, recalcular volumen cuando proceda y ajustar comisiones.
 - <a id="esc-007"></a> **ESC-007** [A/I] **Multimoneda y vuelto mixto:** aplicar tasas válidas, entregar USD físicos y COP, comprobar efectivo disponible y registrar redondeos y caja por medio.
 - <a id="esc-008"></a> **ESC-008** [C/P] **Tasas en saldos y abonos:** usar la tasa aplicable a cada nuevo pago, conservar equivalentes históricos y confirmar abonos multimétodo atómicamente.
-- <a id="esc-009"></a> **ESC-009** [A/P] **Comisión de apartados:** definir beneficiario, momento de devengo y liberación, ajustes por cancelación y reversión de comisiones ya pagadas.
+- <a id="esc-009"></a> **ESC-009** [A/P] **Comisión de apartados:** definir beneficiario, momento de devengo y liberación, ajustes por cancelación y reversión de comisiones ya pagadas. [Regla aprobada](REGLAS_COMERCIALES.md#retención-de-comisiones-hasta-el-pago-íntegro) (08/12/2026; implementación pendiente).
 - <a id="esc-010"></a> **ESC-010** [A/N] **Apartados vencidos y clientes fantasma:** avisar, prorrogar o liberar stock de forma segura y resolver abonos según política comunicada.
 - <a id="esc-011"></a> **ESC-011** [A/N] **Encargos sin existencia física:** separar compromisos de producción de mercancía disponible; recibir anticipos y entregar sin crear stock negativo ficticio.
 - <a id="esc-012"></a> **ESC-012** [C/I] **Offline e idempotencia:** conservar IDs estables, colas y comprobantes; reconciliar reintentos y conflictos; extender garantías a todos los flujos.
@@ -99,7 +99,7 @@ Documento de planificación. Los escenarios 001–014 resumen el diagnóstico so
 - <a id="esc-041"></a> **ESC-041** [A] **Comisión superior al margen:** alertar sobre ventas cuya remuneración compromete rentabilidad.
 - <a id="esc-042"></a> **ESC-042** [C] **Ventas falsas:** detectar indicios, investigar y registrar resolución sin asumir culpabilidad.
 - <a id="esc-043"></a> **ESC-043** [M] **Bonificaciones:** separar incentivos por metas o campañas de comisión ordinaria.
-- <a id="esc-044"></a> **ESC-044** [A] **Comisión a crédito:** definir devengo al entregar, cobrar o proporcionalmente según regla aprobada.
+- <a id="esc-044"></a> **ESC-044** [A] **Comisión a crédito:** definir devengo al entregar, cobrar o proporcionalmente según regla aprobada. [Regla aprobada](REGLAS_COMERCIALES.md#retención-de-comisiones-hasta-el-pago-íntegro) (08/12/2026; implementación pendiente).
 - <a id="esc-045"></a> **ESC-045** [A] **Liquidación disputada:** revisar diferencias y emitir ajustes sin repetir pagos.
 
 <a id="cat-05"></a>
@@ -289,7 +289,7 @@ Documento de planificación. Los escenarios 001–014 resumen el diagnóstico so
 - <a id="esc-154"></a> **ESC-154** [A] **Abono mínimo para iniciar producción:** definir porcentaje o monto, excepciones y autoridad; distinguir pago reportado de pago confirmado.
 - <a id="esc-155"></a> **ESC-155** [A] **Modificación que aumenta precio:** registrar revisión del pedido, diferencia y aceptación; recalcular saldo sin alterar abonos previos.
 - <a id="esc-156"></a> **ESC-156** [A] **Modificación que reduce precio:** aplicar escenario 014, evaluar costos comprometidos y resolver excedentes de abono.
-- <a id="esc-157"></a> **ESC-157** [A] **Comisión en personalizados:** definir base (prenda, servicio o margen), responsable y devengo; evitar comisión doble por pedido y venta final.
+- <a id="esc-157"></a> **ESC-157** [A] **Comisión en personalizados:** definir base (prenda, servicio o margen), responsable y devengo; evitar comisión doble por pedido y venta final. [Regla aprobada](REGLAS_COMERCIALES.md#retención-de-comisiones-hasta-el-pago-íntegro) (08/12/2026; implementación pendiente).
 - <a id="esc-158"></a> **ESC-158** [A] **Pedido mixto de tienda y taller:** separar líneas físicas y de fabricación, impuestos si aplican, costos, reservas y comisiones; permitir cobro consolidado conciliable.
 - <a id="esc-159"></a> **ESC-159** [A] **Descuentos especiales en encargos:** verificar margen con materiales y mano de obra; autorización y evidencia.
 - <a id="esc-160"></a> **ESC-160** [A] **Costo de mano de obra y subcontratación:** registrar costo estimado y real por actividad o pedido, separado del efectivo recibido.
@@ -682,3 +682,4 @@ Añade aquí las revisiones con fecha, ID, estado, cambio, evidencia y alcance. 
 
 - **27/11/2026 · ESC-004 ampliado por el propietario.** Se incorporan reposiciones fragmentadas desde una prenda con vínculo a cliente y referencia, o a tipo de prenda y diseño en personalizados. Destino 2.3 y fase 4. Precio, vigencia y comisión pendientes de decisión. [Definición anterior](https://github.com/kdnaskrlos/Punto-de-Venta/blob/2f552f0eeab5ba7612e025337f6bd849c76b84e7/docs/ESCENARIOS_COMERCIALES.md#esc-004)
 - **27/11/2026 · ESC-008/057 y ESC-012.** Candidato 2.0.1 con alta, abono compuesto y liquidación validados en servidor, un comprobante por intento y cola offline. [Procesador](../funciones/apartados.cjs) · [Pruebas dirigidas](../pruebas/firebase/cobros.cjs) · [Estado y límites](ESTADO_ACTUAL.md#fase-2--consolidación-del-núcleo)
+- **08/12/2026 · ESC-009/044/157 · Pendiente de implementación.** El propietario aprobó registrar la retención de comisión hasta el pago íntegro de la prenda o pedido personalizado. Destino 2.5, aplicación a crédito en 2.6 cuando corresponda y personalizados en fase 4. Unidad de liberación, atribución, reversos y excepciones pendientes. No cambia 2.0.1. [Regla aprobada](REGLAS_COMERCIALES.md#retención-de-comisiones-hasta-el-pago-íntegro) · [Versión anterior](https://github.com/kdnaskrlos/Punto-de-Venta/blob/87079e8386d112b665b21721a9be48c938a1e996/docs/ESCENARIOS_COMERCIALES.md#esc-009)
