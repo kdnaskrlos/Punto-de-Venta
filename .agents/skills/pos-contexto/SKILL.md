@@ -18,6 +18,9 @@ description: Recupera y mantiene el contexto permanente del proyecto Punto-de-Ve
 
 Si falta algún archivo, **no inventes su contenido**. Créalo a partir del estado comprobado y señala lo que requiera confirmación. Mantén `AGENTS.md` existente; jamás lo sobrescribas con un resumen genérico.
 
+## Selección del procedimiento de calidad
+Tras recuperar contexto, consulta [protocolo de calidad](../../../docs/PROTOCOLO-CALIDAD.md). Aplica el nivel según riesgo y las skills propias indicadas. Auditoría de solo lectura no implementa; revisión financiera o de permisos exige los controles especializados; publicación siempre requiere su puerta y autorización. No cargar todas las skills por defecto, ni sustituir las reglas comerciales. Al cerrar, documenta evidencia, alcance y controles no ejecutados.
+
 ## Durante la implementación
 - Aplica cambios mínimos y acotados a la tarea solicitada.
 - Usa la versión oficial en GitHub Pages como referencia operativa. Parte de `main` y verifica la revisión publicada en cada ronda, con autorización expresa para un nuevo despliegue.

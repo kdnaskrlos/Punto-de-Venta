@@ -46,6 +46,11 @@ El propietario decide las reglas comerciales, ChatGPT revisa la arquitectura y l
 
 - Consulta el [plan maestro](docs/PLAN_MAESTRO.md), las categorías del [catálogo de escenarios](docs/ESCENARIOS_COMERCIALES.md) pertinentes a la tarea y las [reglas comerciales aprobadas](docs/REGLAS_COMERCIALES.md). Registra escenarios nuevos a petición del propietario, con IDs consecutivos permanentes y búsqueda previa de duplicados. Conserva historial, dependencias, prioridad y evidencia, y vincula código y pruebas con sus IDs. Al cerrar cada ronda, actualiza el seguimiento de los escenarios afectados. El catálogo está exento del límite de 200 líneas y mantiene un índice central si se divide por categoría. [Procedimiento](.agents/skills/pos-contexto/SKILL.md#mantener-el-catálogo-vivo)
 
+## Protocolo de calidad del POS
+
+- Usa el [protocolo de calidad](docs/PROTOCOLO-CALIDAD.md) aprobado el 08/12/2026. Clasifica cada tarea por riesgo; pos-contexto sigue siendo obligatorio. Para cambios de comportamiento usa pos-planificacion y pos-desarrollo; para revisión usa pos-auditoria, con pos-auditoria-financiera y pos-seguridad en los ámbitos críticos. Toda publicación requiere pos-publicacion y autorización explícita.
+- Usa evidencia RED/GREEN cuando aplique, matriz de garantías ESC, revisión de fallos silenciosos y pruebas negativas. Distingue resultados de emulador, CI y destino. No apruebes riesgos altos/críticos confirmados ni garantías críticas sin verificar. No instales ECC completo ni herramientas externas/hook/MCP sin revisión y permiso; las skills propias no sustituyen reglas comerciales ni fases. Revisión independiente solo si realmente existe separación de contexto.
+ 
 ## Flujo permanente ChatGPT ↔ Codex
 
 - **Al empezar cada tarea**, lee este archivo, el estado actual y las últimas entradas de la bitácora desde el checkout. Recupera el contexto con `pos-contexto` sin pedir que se adjunten de nuevo estos archivos. Contrasta la rama, el PR y la CI con GitHub y verifica las afirmaciones con el código y las pruebas. [Estado actual](docs/ESTADO_ACTUAL.md) · [Bitácora](docs/BITACORA.md) · [Habilidad `pos-contexto`](.agents/skills/pos-contexto/SKILL.md)
