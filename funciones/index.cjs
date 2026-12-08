@@ -67,7 +67,7 @@ async function procesarVentaPos(evento) {
     return;
   }
   const db = getFirestore(app);
-  if (/^(apartado|abono|completar):/.test(solicitud.id)) {
+  if (/^(apartado|abono|completar|cancelar|anular):/.test(solicitud.id)) {
     const doc = await db.doc(`usuarios/${solicitud.uid}/solicitudesVenta/${solicitud.id}`).get();
     if (doc.data()?.cobro) return atenderApartado(db, solicitud);
   }

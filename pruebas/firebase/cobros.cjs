@@ -835,6 +835,7 @@ function solicitarApartado(db, que, refId, apartadoId, datos, uid = 'a') {
 }
 
 const efectivoCop = monto => ({ forma: 'efectivo-cop', nombre: 'Efectivo pesos', moneda: 'COP', monto, equivalenteCop: monto });
+const nequi = monto => ({ forma: 'transferencia-cop', nombre: 'Nequi', moneda: 'COP', monto, equivalenteCop: monto });
 const efectivoUsd = monto => ({ forma: 'efectivo-usd', nombre: 'Efectivo dólares', moneda: 'USD', monto, equivalenteCop: monto * 4000 });
 
 test('2.0.1: abono compuesto es indivisible, exige equivalentes válidos y conserva abonos históricos', { timeout: 30000 }, async () => {
@@ -915,7 +916,7 @@ test('2.0.1: la cola offline de apartados conserva el comprobante al reabrir y c
   const { procesar } = servicioVentas();
   await preparar();
   const a = entorno.authenticatedContext('a').firestore();
-  const { posA, abrir, esperarSesion, leerPendientes, revisarPendientes } = await prepararAdaptadores(t, a, null, { ventasAtomicas: true });
+  const { posA, abrir, esperarSesion, leerPendientes, revisarPendientes } = await prepararAdaptadores(t, a, null, { apartadosAtomicos: true });
   const cajas = query(collection(a, 'cajas'), where('usuario', '==', 'a'), where('estado', '==', 'abierta'));
   assert.equal((await getDocsFromServer(cajas)).size, 1);
   globalThis.navigator.onLine = false;
@@ -967,4 +968,248 @@ test('2.0.1: la aprobación del carrito se conserva al apartar y no se vuelve a 
   });
   assert.equal(await procesar('a', carrito), 'rechazada_conflicto');
   assert.equal((await getDocFromServer(doc(a, 'productos', 'ultimo'))).data().existencia, 1);
+});
+
+const confirmarServidor = 'confirmada_servidor';
+const rechazarServidor = 'rechazada_conflicto';
+
+function cestaApartado(id, skus) {
+  const total = 11000 * skus.length;
+  return { id, total, subtotal: total, lineas: skus.map(sku => ({
+    sku, cantidad: 1, tramo: skus.length >= 48 ? 4 : 0,
+    precioUnit: 11000, subtotal: 11000, oferta: false, descuento: 0,
+    comision: skus.length >= 48 ? 1000 : 4000, reducida: false,
+  })), pagos: [efectivoCop(3000)] };
+}
+
+function solicitarReverso(db, uid, que, intento, objetivoId, cajaId = null) {
+  return setDoc(doc(db, 'usuarios', uid, 'solicitudesVenta', que + ':' + intento), {
+    cobro: { que, refId: intento, apartadoId: que === 'cancelar' ? objetivoId : null,
+      datos: { id: intento, objetivoId, cajaId, motivo: 'Reverso de control', fecha, creada: fecha, offline: true } },
+    dispositivo: 'qa-2.0.1', version: 'prueba', orden: 1, recibida: serverTimestamp(),
+  });
+}
+
+test('2.0.1: el reverso completo cubre reservas y liquidaciones de 248 SKU y rechaza 249 en el alta', { timeout: 90000 }, async () => {
+  const skus = Array.from({ length: 248 }, (_, i) => 'reverso-' + i);
+  await preparar({ skus });
+  const a = entorno.authenticatedContext('a').firestore(), b = entorno.authenticatedContext('b').firestore();
+  const { procesar } = servicioVentas();
+  const apartado = async id => (await getDocFromServer(doc(b, 'apartados', id))).data();
+  const stock = async () => (await getDocsFromServer(collection(b, 'productos'))).docs
+    .filter(s => skus.includes(s.id)).map(s => s.data().existencia);
+  const movimientos = async (id, motivo) => (await getDocsFromServer(query(collection(b, 'movimientos'), where('ref', '==', id))))
+    .docs.map(s => s.data()).filter(m => m.motivo === motivo);
+
+  const demasiado = cestaApartado('fuera-limite', [...skus, 'ultimo']);
+  await solicitarApartado(a, 'apartado', demasiado.id, demasiado.id, demasiado);
+  assert.equal(await procesar('a', 'apartado:' + demasiado.id), rechazarServidor);
+  assert.ok((await stock()).every(n => n === 1));
+  assert.equal(await apartado(demasiado.id), undefined);
+
+  const reserva = cestaApartado('cancelable', skus);
+  await solicitarApartado(a, 'apartado', reserva.id, reserva.id, reserva);
+  assert.equal(await procesar('a', 'apartado:' + reserva.id), confirmarServidor);
+  const antes = await apartado(reserva.id);
+  assert.equal(antes.lineas.length, 248);
+  assert.ok((await stock()).every(n => n === 0));
+  await assertFails(updateDoc(doc(b, 'apartados', reserva.id), {
+    estado: 'cancelado', cancelacion: { por: 'b', motivo: 'sin stock', fecha },
+  }));
+  await assertFails(solicitarReverso(a, 'a', 'cancelar', 'sin-permiso', reserva.id));
+
+  // Un SKU ausente aborta el reverso entero y deja disponible un nuevo intento tras corregirlo.
+  const sku = skus.at(-1);
+  await entorno.withSecurityRulesDisabled(c => deleteDoc(doc(c.firestore(), 'productos', sku)));
+  await solicitarReverso(b, 'b', 'cancelar', 'sin-producto', reserva.id);
+  assert.equal(await procesar('b', 'cancelar:sin-producto'), rechazarServidor);
+  assert.deepEqual(await apartado(reserva.id), antes);
+  assert.ok((await stock()).every(n => n === 0));
+  assert.equal((await movimientos(reserva.id, 'cancelación')).length, 0);
+  await entorno.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'productos', sku), {
+    existencia: 0, precios: [11000, 11000, 11000, 11000, 11000],
+  }));
+  await solicitarReverso(b, 'b', 'cancelar', 'restaurar', reserva.id);
+  assert.deepEqual(await Promise.all([procesar('b', 'cancelar:restaurar'), procesar('b', 'cancelar:restaurar')]),
+    [confirmarServidor, confirmarServidor]);
+  const cancelada = await apartado(reserva.id);
+  assert.deepEqual([cancelada.estado, cancelada.saldo, cancelada.abonos], ['cancelado', antes.saldo, antes.abonos]);
+  assert.equal((await getDocFromServer(doc(b, 'cajas', 'a'))).data().movimientos, undefined);
+  assert.ok((await stock()).every(n => n === 1));
+  const reversion = await movimientos(reserva.id, 'cancelación');
+  assert.deepEqual(reversion.map(m => m.sku).sort(), skus.toSorted());
+  assert.ok(reversion.every(m => m.cantidad === 1));
+  assert.equal((await getDocsFromServer(query(collection(b, 'eventos'), where('tipo', '==', 'apartado.cancelado')))).size, 1);
+
+  const otra = cestaApartado('liquidable', skus);
+  await solicitarApartado(a, 'apartado', otra.id, otra.id, otra);
+  assert.equal(await procesar('a', 'apartado:' + otra.id), confirmarServidor);
+  const id = 'venta-248', ventaRef = doc(b, 'ventas', id);
+  await solicitarApartado(a, 'completar', id, otra.id, { total: otra.total, abonosPrevios: 3000,
+    pagos: [efectivoCop(otra.total - 3000)], vuelto: null });
+  assert.equal(await procesar('a', 'completar:' + id), confirmarServidor);
+  await assertFails(updateDoc(ventaRef, { estado: 'anulada', anulacion: { por: 'b', motivo: 'sin stock', fecha } }));
+  await solicitarReverso(b, 'b', 'anular', 'venta-248-control', id, 'b');
+  assert.equal(await procesar('b', 'anular:venta-248-control'), confirmarServidor);
+  assert.equal(await procesar('b', 'anular:venta-248-control'), confirmarServidor);
+  assert.equal((await getDocFromServer(ventaRef)).data().estado, 'anulada');
+  assert.equal((await apartado(otra.id)).estado, 'completado');
+  assert.deepEqual((await movimientos(id, 'anulación')).map(m => m.sku).sort(), skus.toSorted());
+  assert.ok((await stock()).every(n => n === 1));
+  const caja = (await getDocFromServer(doc(b, 'cajas', 'a'))).data();
+  assert.deepEqual(caja.movimientos.map(m => [m.tipo, m.forma, m.monto, m.ventaId]), [['salida', 'efectivo-cop', otra.total, id]]);
+});
+
+test('2.0.1: abono, liquidación y dos cancelaciones concurrentes tienen resultados compatibles', { timeout: 60000 }, async () => {
+  await preparar();
+  const a = entorno.authenticatedContext('a').firestore(), b = entorno.authenticatedContext('b').firestore();
+  const g = entorno.authenticatedContext('g').firestore();
+  const { procesar } = servicioVentas();
+  const id = 'reserva-concurrente';
+  await solicitarApartado(a, 'apartado', id, id, cestaApartado(id, ['ultimo']));
+  assert.equal(await procesar('a', 'apartado:' + id), confirmarServidor);
+  await Promise.all([
+    solicitarApartado(a, 'abono', 'simultaneo', id, { pagos: [efectivoCop(1000), nequi(2000)] }),
+    solicitarApartado(a, 'completar', 'liquidacion-concurrente', id,
+      { total: 11000, abonosPrevios: 3000, pagos: [efectivoCop(8000)], vuelto: null }),
+    solicitarReverso(b, 'b', 'cancelar', 'cancelar-b', id),
+    solicitarReverso(g, 'g', 'cancelar', 'cancelar-g', id),
+  ]);
+  const [abono, liquidacion, cancelarB, cancelarG] = await Promise.all([
+    procesar('a', 'abono:simultaneo'), procesar('a', 'completar:liquidacion-concurrente'),
+    procesar('b', 'cancelar:cancelar-b'), procesar('g', 'cancelar:cancelar-g'),
+  ]);
+  assert.equal([liquidacion, cancelarB, cancelarG].filter(r => r === confirmarServidor).length, 1);
+  const ap = (await getDocFromServer(doc(b, 'apartados', id))).data();
+  const seCancelo = liquidacion === rechazarServidor;
+  assert.equal(ap.estado, seCancelo ? 'cancelado' : 'completado');
+  assert.deepEqual(ap.abonos.map(p => p.id), abono === confirmarServidor
+    ? [id + '-0', 'simultaneo-0', 'simultaneo-1'] : [id + '-0']);
+  assert.equal(ap.saldo, seCancelo ? (abono === confirmarServidor ? 5000 : 8000) : 0);
+  assert.equal((await getDocFromServer(doc(b, 'ventas', 'liquidacion-concurrente'))).exists(), !seCancelo);
+  assert.equal((await getDocFromServer(doc(b, 'productos', 'ultimo'))).data().existencia, seCancelo ? 1 : 0);
+  assert.equal((await getDocsFromServer(query(collection(b, 'eventos'), where('tipo', '==', 'apartado.cancelado')))).size, seCancelo ? 1 : 0);
+});
+
+// El SDK de pruebas usa caché en memoria, que descarta documentos sin escucha activa.
+async function mantenerEnCache(t, ref) {
+  await new Promise((resolve, reject) => {
+    const quitar = onSnapshot(ref, { includeMetadataChanges: true }, s => {
+      if (s.exists() && !s.metadata.fromCache) resolve();
+    }, reject);
+    t.after(quitar);
+  });
+}
+
+test('2.0.1: ventas activas y apartados desactivados conservan abono multimétodo y medios históricos', { timeout: 45000 }, async t => {
+  await preparar();
+  const a = entorno.authenticatedContext('a').firestore();
+  const { posA, leerPendientes } = await prepararAdaptadores(t, a, null, { ventasAtomicas: true });
+  const ref = doc(a, 'apartados', 'ap');
+  const pago = { id: 'legado', fecha, tasas: { copPorUsd: 4000 }, pagos: [efectivoCop(3000), efectivoUsd(1)] };
+  await entorno.withSecurityRulesDisabled(c => updateDoc(doc(c.firestore(), 'apartados', 'ap'), {
+    saldo: 19000, abonos: [{ ...pago.pagos[0], id: 'legado-0', fecha, usuario: 'a', cajaId: 'a' }],
+  }));
+  await mantenerEnCache(t, ref);
+  await disableNetwork(a);
+  navigator.onLine = false;
+  assert.deepEqual(await posA.abonarApartado('ap', pago), { ok: true, offline: true, estadoSync: 'local_pendiente' });
+  assert.deepEqual(leerPendientes('a').map(p => [p.id, p.transporte]), [['legado', undefined]]);
+  navigator.onLine = true;
+  await enableNetwork(a);
+  assert.equal(await posA.esperarSubidas(), true);
+  assert.equal((await posA.abonarApartado('ap', pago)).estadoSync, confirmarServidor);
+  const ap = (await getDocFromServer(ref)).data();
+  assert.equal(ap.saldo, 15000);
+  assert.deepEqual(ap.abonos.map(p => [p.id, p.equivalenteCop]), [['legado-0', 3000], ['legado-1', 4000]]);
+  assert.equal((await getDocFromServer(doc(a, 'usuarios', 'a', 'solicitudesVenta', 'abono:legado'))).exists(), false);
+});
+
+test('2.0.1: una venta normal de 248 SKU de la cola v2.43.2 se puede anular tras apagar la activación de ventas', { timeout: 60000 }, async t => {
+  const skus = Array.from({ length: 248 }, (_, i) => 'venta-grande-' + i);
+  await preparar({ skus });
+  const a = entorno.authenticatedContext('a').firestore(), b = entorno.authenticatedContext('b').firestore();
+  const id = 'venta-oficial';
+  const cesta = cestaApartado(id, skus);
+  const { procesar } = servicioVentas();
+  // Sobre de solicitud de v2.43.2, con el ID de venta como ID de documento.
+  await setDoc(doc(a, 'usuarios', 'a', 'solicitudesVenta', id), {
+    venta: { ...cesta, cajaId: 'a', fecha, creada: fecha, offline: true, pagos: [efectivoCop(cesta.total)] },
+    dispositivo: 'qa-antigua', version: 'v2.43.2', orden: 1, recibida: serverTimestamp(),
+  });
+  assert.equal(await procesar('a', id), confirmarServidor);
+  await entorno.withSecurityRulesDisabled(c => updateDoc(doc(c.firestore(), 'cajas', 'a'), { estado: 'cerrada' }));
+  const { posB, abrir, esperarSesion, leerPendientes } = await prepararAdaptadores(t, a, b);
+  const ref = doc(b, 'ventas', id);
+  await mantenerEnCache(t, ref);
+  await disableNetwork(b);
+  navigator.onLine = false;
+  assert.deepEqual(await posB.anularVenta(id, 'Control sin red'), { ok: true, offline: true, estadoSync: 'local_pendiente' });
+  const [pendiente] = leerPendientes('b');
+  assert.equal(pendiente.datos.objetivoId, id);
+  assert.equal(pendiente.datos.cajaId, 'b');
+  const reabierto = abrir('b', { ventasAtomicas: false, apartadosAtomicos: false });
+  await esperarSesion(reabierto);
+  assert.equal((await reabierto.anularVenta(id, 'Control sin red')).estadoSync, 'local_pendiente');
+  assert.deepEqual(leerPendientes('b'), [pendiente]);
+
+  await enableNetwork(b);
+  navigator.onLine = true;
+  const que = 'anular:' + pendiente.id;
+  const fin = new Promise((resolve, reject) => {
+    const parar = onSnapshot(doc(b, 'usuarios', 'b', 'solicitudesVenta', que), { includeMetadataChanges: true }, s => {
+      if (s.exists() && !s.metadata.hasPendingWrites) { parar(); procesar('b', que).then(resolve, reject); }
+    }, reject);
+    t.after(parar);
+  });
+  assert.deepEqual(await Promise.all([reabierto.verificarCobro(pendiente), fin]), [confirmarServidor, confirmarServidor]);
+  assert.deepEqual(leerPendientes('b'), []);
+  assert.equal((await getDocFromServer(ref)).data().estado, 'anulada');
+  const productos = await getDocsFromServer(collection(b, 'productos'));
+  assert.ok(productos.docs.every(p => p.data().existencia === 1));
+  assert.equal((await getDocFromServer(doc(b, 'cajas', 'a'))).data().movimientos, undefined);
+  const caja = (await getDocFromServer(doc(b, 'cajas', 'b'))).data();
+  assert.deepEqual(caja.movimientos.map(m => [m.ventaId, m.monto]), [[id, cesta.total]]);
+});
+
+test('2.0.1: el pendiente de apartado conserva su transporte y no bloquea la cola de ventas al revertir opciones', { timeout: 45000 }, async t => {
+  await preparar();
+  const a = entorno.authenticatedContext('a').firestore();
+  const { posA, abrir, esperarSesion, leerPendientes } = await prepararAdaptadores(t, a, null,
+    { ventasAtomicas: true, apartadosAtomicos: true });
+  await mantenerEnCache(t, doc(a, 'apartados', 'ap'));
+  await disableNetwork(a);
+  navigator.onLine = false;
+  const abono = { id: 'ap-primero', fecha, pagos: [efectivoCop(3000), nequi(4000)], tasas: {} };
+  const cesta = cestaApartado('venta-siguiente', ['ultimo']);
+  assert.equal((await posA.abonarApartado('ap', abono)).estadoSync, 'local_pendiente');
+  assert.equal((await posA.guardarVenta({ ...cesta, fecha, pagos: [efectivoCop(cesta.total)] })).estadoSync, 'local_pendiente');
+  const reabierto = abrir('a', { ventasAtomicas: false, apartadosAtomicos: false });
+  await esperarSesion(reabierto);
+  assert.equal((await reabierto.abonarApartado('ap', abono)).estadoSync, 'local_pendiente');
+  const [pAbono, pVenta] = leerPendientes('a');
+  assert.deepEqual([pAbono.id, pAbono.transporte, pVenta.id, pVenta.transporte],
+    ['ap-primero', 'apartado-procesado-v1', 'venta-siguiente', 'venta-procesada-v1']);
+  assert.equal(localStorage.getItem('pos-cobro-a:abono:' + abono.id), null);
+
+  await enableNetwork(a);
+  navigator.onLine = true;
+  const { procesar } = servicioVentas();
+  const solicitud = id => doc(a, 'usuarios', 'a', 'solicitudesVenta', id);
+  const procesarCuandoLlegue = id => new Promise((resolve, reject) => {
+    const parar = onSnapshot(solicitud(id), { includeMetadataChanges: true }, s => {
+      if (s.exists() && !s.metadata.hasPendingWrites) { parar(); procesar('a', id).then(resolve, reject); }
+    }, reject);
+    t.after(parar);
+  });
+  // Una solicitud de apartado sin respuesta no impide confirmar la venta.
+  assert.equal(await reabierto.verificarCobro(pAbono), null);
+  assert.equal((await getDocFromServer(solicitud('abono:' + abono.id))).exists(), true);
+  assert.deepEqual(await Promise.all([reabierto.verificarCobro(pVenta), procesarCuandoLlegue(cesta.id)]),
+    [confirmarServidor, confirmarServidor]);
+  assert.deepEqual(leerPendientes('a').map(p => p.id), [abono.id]);
+  assert.deepEqual(await Promise.all([reabierto.verificarCobro(pAbono), procesarCuandoLlegue('abono:' + abono.id)]),
+    [confirmarServidor, confirmarServidor]);
+  assert.deepEqual(leerPendientes('a'), []);
+  assert.equal((await getDocFromServer(doc(a, 'apartados', 'ap'))).data().saldo, 15000);
 });

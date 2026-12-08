@@ -2,11 +2,14 @@ const { createHash } = require('node:crypto');
 const { FieldValue } = require('firebase-admin/firestore');
 const { cantidadesDe, idValido, fechaValida, numerarVenta, consultaTasa, MAX_SKUS } = require('./ventas.cjs');
 
+const { revertir } = require('./reversos.cjs');
+
 const CONFIRMADA = 'confirmada_servidor';
 const RECHAZADA = 'rechazada_conflicto';
 const ROLES = ['vendedora', 'encargada', 'admin'];
-const TIPOS = ['apartado', 'abono', 'completar'];
+const TIPOS = ['apartado', 'abono', 'completar', 'cancelar', 'anular'];
 const hash = (...partes) => createHash('sha256').update(JSON.stringify(partes)).digest('hex');
+const cabeComprobante = d => Buffer.byteLength(JSON.stringify(d)) <= 512 * 1024;
 const saldoValido = n => Number.isSafeInteger(n) && n >= 0;
 
 function datosBase(d) {
@@ -32,17 +35,17 @@ async function procesarApartado(db, uid, solicitudId, leerTasa) {
       operador, operador.collection('operacionesCobro').doc(solicitudId));
     const pedido = solicitud.data();
     const { que, refId, apartadoId, datos: d } = pedido?.cobro || {};
-    if (!TIPOS.includes(que) || !idValido(refId) || !idValido(apartadoId) || solicitudId !== que + ':' + refId) return null;
+    if (!TIPOS.includes(que) || !idValido(refId) || (que === 'anular' ? apartadoId !== null : !idValido(apartadoId)) || solicitudId !== que + ':' + refId) return null;
     const marca = anterior.ref;
     if (anterior.exists) return anterior.data().estadoSync;
     const perfil = perfilSnap.data();
     const usuario = perfil?.usuario ?? null;
     const fecha = fechaValida(d?.fecha) ? d.fecha : solicitud.createTime.toDate().toISOString();
     const datosMarca = { que, refId, apartadoId, fecha, orden: pedido.orden, dispositivo: pedido.dispositivo };
-    const anotar = (tipo, ref, resumen = '') => {
+    const anotar = (tipo, ref, resumen = '', extra = {}) => {
       const id = hash(uid, solicitudId, tipo);
       tx.create(db.collection('eventos').doc(id), { id, tipo, uid, usuario, rol: perfil?.rol ?? null,
-        dispositivo: pedido.dispositivo, version: pedido.version, en: FieldValue.serverTimestamp(), fecha, ref, resumen });
+        dispositivo: pedido.dispositivo, version: pedido.version, en: FieldValue.serverTimestamp(), fecha, ref, resumen, ...extra });
     };
     const rechazar = motivo => {
       const conflictoId = que + '-' + hash(uid, solicitudId);
@@ -57,11 +60,20 @@ async function procesarApartado(db, uid, solicitudId, leerTasa) {
       tx.create(marca, { ...datosMarca, estadoSync: CONFIRMADA });
       return CONFIRMADA;
     };
-    const cabe = !!d && Buffer.byteLength(JSON.stringify(d)) <= 512 * 1024;
+    const cabe = !!d && cabeComprobante(d);
     const alta = que === 'apartado';
     const completar = que === 'completar';
 
     if (perfil?.activo !== true || typeof usuario !== 'string' || !usuario || !ROLES.includes(perfil.rol)) return rechazar('perfil');
+    if (que === 'anular' || que === 'cancelar') {
+      if (!cabe || d.id !== refId || !fechaValida(d.fecha) || !idValido(d.objetivoId)
+        || (que === 'cancelar' && d.objetivoId !== apartadoId)
+        || (d.cajaId !== null && !idValido(d.cajaId))
+        || typeof d.motivo !== 'string' || !d.motivo.trim() || Buffer.byteLength(d.motivo) > 2000) return rechazar('datos');
+      if (perfil.rol === 'vendedora') return rechazar('perfil');
+      const error = await revertir(db, tx, { que, d, uid, usuario, anotar });
+      return error ? rechazar(error) : confirmar();
+    }
     if (!cabe || d.id !== refId || !idValido(d.cajaId) || !fechaValida(d.fecha) || !fechaValida(d.creada)
       || typeof d.offline !== 'boolean' || !Array.isArray(d.pagos) || !d.tasas || typeof d.tasas !== 'object' || (alta && apartadoId !== refId)) return rechazar('datos');
 
@@ -99,7 +111,7 @@ async function procesarApartado(db, uid, solicitudId, leerTasa) {
       const { cliente, lineas, total, subtotal = total, descuento = null } = ap;
       tx.create(venta.ref, { ...datosBase(d), cliente: cliente ?? null, lineas, total, subtotal, descuento,
         pagos: d.pagos.map(pagoGuardado), vuelto: d.vuelto ?? null, tasas, abonosPrevios: d.abonosPrevios,
-        desdeApartado: apartadoId, uid, usuario, estado: 'ok', numero: null });
+        desdeApartado: apartadoId, reversoProcesado: true, uid, usuario, estado: 'ok', numero: null });
       tx.update(apartado.ref, { estado: 'completado', saldo: 0, ventaId: refId });
       anotar('apartado.completado', { col: 'apartados', id: apartadoId, venta: refId }, total + ' COP');
       return confirmar();
@@ -109,7 +121,10 @@ async function procesarApartado(db, uid, solicitudId, leerTasa) {
       operacionId: solicitudId, cajaId: d.cajaId, usuario, fecha, tasas }));
     if (!alta) {
       if (previos.some(p => abonos.some(a => a.id === p.id))) return rechazar('abono-ya-registrado');
-      tx.update(apartado.ref, { abonos: [...previos, ...abonos], saldo: ap.saldo - pagos.pagadoCop, ultimoAbono: solicitudId });
+      const cambios = { abonos: [...previos, ...abonos], saldo: ap.saldo - pagos.pagadoCop, ultimoAbono: solicitudId };
+      // Conserva margen para la transición final y sus metadatos de auditoría.
+      if (!cabeComprobante({ ...ap, ...cambios })) return rechazar('tamano');
+      tx.update(apartado.ref, cambios);
       anotar('apartado.abono', { col: 'apartados', id: apartadoId }, pagos.pagadoCop + ' COP');
       return confirmar();
     }
@@ -129,6 +144,11 @@ async function procesarApartado(db, uid, solicitudId, leerTasa) {
       Object.fromEntries(productos.map(p => [p.id, p.data()])), general, { ...perfil, uid }, autorizacion);
     if (error) return rechazar('finanzas-' + error);
 
+    const reserva = { ...datosBase(d), cliente: d.cliente ?? null, lineas: d.lineas, subtotal: d.subtotal,
+      descuento: d.descuento ?? null, total: d.total, saldo: d.total - pagos.pagadoCop, abonos, tasas,
+      estado: 'pendiente', procesado: true, uid, usuario };
+    if (!cabeComprobante(reserva)) return rechazar('tamano');
+
     if (autorizacion) tx.update(autorizacionSnap.ref, { usadaEn: { col: 'apartados', id: refId } });
 
     for (const p of productos) {
@@ -137,9 +157,7 @@ async function procesarApartado(db, uid, solicitudId, leerTasa) {
       tx.create(db.collection('movimientos').doc(id), { id, sku: p.id, cantidad: -cantidad,
         motivo: 'apartado', ref: refId, nota: '', usuario, fecha });
     }
-    tx.create(apartado.ref, { ...datosBase(d), cliente: d.cliente ?? null, lineas: d.lineas, subtotal: d.subtotal,
-      descuento: d.descuento ?? null, total: d.total, saldo: d.total - pagos.pagadoCop, abonos, tasas,
-      estado: 'pendiente', procesado: true, uid, usuario });
+    tx.create(apartado.ref, reserva);
     anotar('apartado.creado', { col: 'apartados', id: apartadoId }, d.total + ' COP');
     return confirmar();
   });

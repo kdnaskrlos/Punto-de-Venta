@@ -18,8 +18,13 @@ function cantidadesDe(v, id) {
     || typeof v.offline !== 'boolean' || !montoValido(v.total)
     || !Array.isArray(v.pagos) || !v.pagos.every(p => p && typeof p.forma === 'string' && montoValido(p.monto))
     || !Array.isArray(v.lineas) || !v.lineas.length || !Object.keys(v).every(k => CAMPOS.includes(k))) return null;
+  return cantidadesLineas(v.lineas);
+}
+
+function cantidadesLineas(lineas) {
+  if (!Array.isArray(lineas) || !lineas.length) return null;
   const cantidades = new Map();
-  for (const linea of v.lineas) {
+  for (const linea of lineas) {
     const { sku, cantidad } = linea || {};
     if (!idValido(sku) || !Number.isSafeInteger(cantidad) || cantidad <= 0) return null;
     const total = (cantidades.get(sku) || 0) + cantidad;
@@ -136,4 +141,4 @@ async function atenderVenta(db, { uid, id }) {
   return estado;
 }
 
-module.exports = { atenderVenta, idValido, fechaValida, cantidadesDe, numerarVenta, consultaTasa, MAX_SKUS };
+module.exports = { atenderVenta, idValido, fechaValida, cantidadesDe, cantidadesLineas, numerarVenta, consultaTasa, MAX_SKUS };

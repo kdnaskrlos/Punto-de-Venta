@@ -154,7 +154,8 @@ service cloud.firestore {
           ? !ventasProcesadasObligatorias() : liquidacionVinculada(request.resource.data, id))
         && get(/databases/$(database)/documents/cajas/$(request.resource.data.cajaId)).data.usuario == yo();
       allow update: if
-        (esGestion() && resource.data.estado == 'ok' && request.resource.data.estado == 'anulada'
+        (esGestion() && !resource.data.get('reversoProcesado', false)
+          && resource.data.estado == 'ok' && request.resource.data.estado == 'anulada'
           && request.resource.data.anulacion.por == yo() && soloCambian(['estado', 'anulacion']))
         || (resource.data.numero == null && request.resource.data.numero is string
           && request.resource.data.numero.matches('V-[0-9]{4,}') && soloCambian(['numero'])
@@ -186,7 +187,7 @@ service cloud.firestore {
             && !exists(ventaPath(request.resource.data.ventaId))
             && getAfter(ventaPath(request.resource.data.ventaId)).data.desdeApartado == id
             && getAfter(ventaPath(request.resource.data.ventaId)).data.abonosPrevios == resource.data.total - resource.data.saldo)
-          || (esGestion() && soloCambian(['estado', 'cancelacion']) && request.resource.data.estado == 'cancelado'
+          || (esGestion() && !resource.data.get('procesado', false) && soloCambian(['estado', 'cancelacion']) && request.resource.data.estado == 'cancelado'
             && request.resource.data.cancelacion.por == yo()));
       allow delete: if false;
     }
@@ -224,13 +225,18 @@ service cloud.firestore {
         && s.dispositivo is string && s.dispositivo.size() > 0 && s.dispositivo.size() <= 120
         && s.version is string && s.version.size() <= 32
         && c is map && c.keys().hasOnly(['que', 'refId', 'apartadoId', 'datos'])
-        && c.que in ['apartado', 'abono', 'completar']
         && c.refId is string && c.refId.matches('^[^/]{1,110}$') && id == c.que + ':' + c.refId
-        && c.apartadoId is string && c.apartadoId.matches('^[^/]{1,120}$')
-        && (c.que != 'apartado' || c.refId == c.apartadoId)
-        && d is map && d.id == c.refId && d.cajaId is string
-        && d.fecha is string && d.creada is string && d.offline is bool
-        && d.pagos is list && d.tasas is map;
+        && d is map && d.id == c.refId && d.fecha is string && d.creada is string && d.offline is bool
+        && (c.que in ['cancelar', 'anular'] ? (esGestion()
+          && d.keys().hasOnly(['id', 'fecha', 'creada', 'offline', 'cajaId', 'objetivoId', 'motivo'])
+          && d.objetivoId is string && d.objetivoId.matches('^[^/]{1,120}$')
+          && d.motivo is string && d.motivo.size() > 0 && d.motivo.size() <= 2000
+          && (c.que == 'cancelar' ? c.apartadoId == d.objetivoId && d.cajaId == null
+            : c.apartadoId == null && (d.cajaId == null || d.cajaId is string)))
+          : (c.que in ['apartado', 'abono', 'completar']
+            && c.apartadoId is string && c.apartadoId.matches('^[^/]{1,120}$')
+            && (c.que != 'apartado' || c.refId == c.apartadoId)
+            && d.cajaId is string && d.pagos is list && d.tasas is map));
     }
     match /usuarios/{uid}/solicitudesVenta/{id} {
       allow get: if activo() && uid == request.auth.uid;

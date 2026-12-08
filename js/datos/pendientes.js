@@ -6,11 +6,18 @@ export const CONFIRMADA_SERVIDOR = 'confirmada_servidor';
 export const RECHAZADA_CONFLICTO = 'rechazada_conflicto';
 export const VENTA_PROCESADA = 'venta-procesada-v1';
 export const APARTADO_PROCESADO = 'apartado-procesado-v1';
-export const cobroProcesado = p => [VENTA_PROCESADA, APARTADO_PROCESADO].includes(p.transporte);
+export const ANULACION_PROCESADA = 'anulacion-procesada-v1';
 
 const clave = (usuario, demo) => (demo ? 'pos-demo-pendientes-' : 'pos-pendientes-') + (usuario || '');
 // Una versión anterior no debe interpretar una intención de venta como un lote rechazado.
-const prefijos = { [VENTA_PROCESADA]: 'pos-venta-procesada-', [APARTADO_PROCESADO]: 'pos-apartado-procesado-' };
+const prefijos = {
+  [VENTA_PROCESADA]: 'pos-venta-procesada-',
+  [APARTADO_PROCESADO]: 'pos-apartado-procesado-',
+  [ANULACION_PROCESADA]: 'pos-anulacion-procesada-',
+};
+export const cobroProcesado = p => Object.hasOwn(prefijos, p.transporte);
+export const transporteCobro = que => que === 'venta' ? VENTA_PROCESADA
+  : que === 'anular' ? ANULACION_PROCESADA : APARTADO_PROCESADO;
 const prefijo = (usuario, transporte) => (prefijos[transporte] || 'pos-cobro-') + usuario + ':';
 export const claveOperacion = p => p.que + ':' + p.id;
 const claveCobro = (usuario, p) => prefijo(usuario, p.transporte) + claveOperacion(p);
@@ -18,8 +25,8 @@ const claveCobro = (usuario, p) => prefijo(usuario, p.transporte) + claveOperaci
 export function leerCobro(usuario, p) {
   try {
     const directo = localStorage.getItem(claveCobro(usuario, p));
-    const alterno = !p.transporte && localStorage.getItem(claveCobro(usuario, {
-      ...p, transporte: p.que === 'venta' ? VENTA_PROCESADA : APARTADO_PROCESADO,
+    const alterno = localStorage.getItem(claveCobro(usuario, {
+      ...p, transporte: p.transporte ? undefined : transporteCobro(p.que),
     }));
     return JSON.parse(directo || alterno || 'null');
   } catch { return null; }
@@ -60,7 +67,7 @@ export function leerPendientes(usuario, demo = false) {
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (![undefined, VENTA_PROCESADA, APARTADO_PROCESADO].some(t => k?.startsWith(prefijo(usuario, t)))) continue;
+      if (![undefined, ...Object.keys(prefijos)].some(t => k?.startsWith(prefijo(usuario, t)))) continue;
       const p = JSON.parse(localStorage.getItem(k));
       if (p) nuevos.push(p);
     }
@@ -73,6 +80,10 @@ export function proyectarApartados(documentos, cola, usuario) {
     if (p.transporte !== APARTADO_PROCESADO || p.estadoSync !== LOCAL_PENDIENTE) continue;
     const ap = mapa.get(p.apartadoId);
     const d = p.datos;
+    if (p.que === 'cancelar') {
+      if (ap?.estado === 'pendiente') mapa.set(ap.id, { ...ap, estado: 'cancelado', pendienteLocal: true });
+      continue;
+    }
     if (p.que === 'completar') {
       if (ap?.estado === 'pendiente') mapa.set(ap.id, { ...ap, saldo: 0, estado: 'completado', pendienteLocal: true });
       continue;

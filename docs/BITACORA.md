@@ -2,6 +2,12 @@
 
 Entradas recientes primero. Mantén cada ronda en 3–5 líneas, con fecha, cambios, comprobaciones, bloqueos y próxima acción cuando corresponda. Si la bitácora supera 150 líneas, resume las rondas antiguas y conserva sus referencias a PR e incidencias. Registra las decisiones permanentes verificadas en [AGENTS.md](../AGENTS.md) y el panorama vigente en [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
 
+## 2026-12-08 — Revisión técnica de 2.0.1
+
+- Se comprobó el presupuesto de los reversos directos y se añadió reposición transaccional de hasta 248 SKU, con auditoría y la devolución de venta vigente. Se separó la activación de ventas y apartados y se conservó la conciliación de ambas colas. [PR #27](https://github.com/kdnaskrlos/Punto-de-Venta/pull/27)
+- Verificación local con pruebas unitarias, Firestore Emulator y Chromium. Los reversos nuevos se prueban con 248 SKU, reintentos, sincronización y carreras entre abono, liquidación y cancelación. [Pruebas](../pruebas/firebase/cobros.cjs)
+- El límite efectivo del lote legado y el corte en instalaciones reales siguen sin validar. Moneda, medio y caja del reintegro de apartados corresponden a 2.0.2. Siguiente acción. Revisar el candidato y su CI en el PR #27. [Estado](ESTADO_ACTUAL.md#fase-2--consolidación-del-núcleo)
+
 ## 2026-12-08 — Retención de comisiones por saldo pendiente
 
 - El propietario aprobó registrar la retención hasta el pago íntegro de la prenda o pedido personalizado. Implementación futura en 2.5, crédito en 2.6 cuando corresponda y personalizados en fase 4. [Regla aprobada](REGLAS_COMERCIALES.md#retención-de-comisiones-hasta-el-pago-íntegro)
@@ -125,20 +131,15 @@ Entradas recientes primero. Mantén cada ronda en 3–5 líneas, con fecha, camb
 ## 2026-11-26 — Corrección de la entrega Firestore de procesarVentaPos
 
 - Cloud Shell informó `PENDIENTE` para `qa-v243-20261126-79dcb917`, HTTP 500 y 12 respuestas 5xx. La traza cae al construir `usuarios/{uid}`. El SDK 7.4.0 calcula `params` desde la extensión `document`. La entrega real no tiene cabecera capturada ni error correlacionado con el ID. [SDK](https://github.com/firebase/firebase-functions/blob/v7.4.0/src/v2/providers/firestore.ts#L1026)
-- RED reprodujo el error exacto con el wrapper del SDK y protobuf sin la extensión. GREEN validó origen y ruta, descartó eventos inválidos y recuperó la solicitud preexistente con una sola venta, movimiento, evento y número. [Disparador](../funciones/index.cjs) · [Regresión](../pruebas/firebase/cestas-atomicas.cjs)
-- Pasaron 174 unitarias y 38 pruebas de Firestore Emulator con Node 22. La función permanece en el SHA desplegado. Siguiente acción. Revisar y autorizar el SHA candidato para verificar la recuperación de la solicitud original en Firebase real.
+- RED reprodujo el error exacto con el wrapper del SDK y protobuf sin la extensión. GREEN validó origen y ruta, descartó eventos inválidos y recuperó la solicitud preexistente con una sola venta, movimiento, evento y número. [Disparador](../funciones/index.cjs) · [Regresión](../pruebas/firebase/cestas-atomicas.cjs) Pasaron 174 unitarias y 38 pruebas de Firestore Emulator con Node 22. La función permanece en el SHA desplegado. Siguiente acción. Revisar y autorizar el SHA candidato para verificar la recuperación de la solicitud original en Firebase real.
 
 ## 2026-11-26 — Reglas verificadas y primera venta pendiente de conciliación
 
 - Cloud Shell informó `REGLAS_V243_VERIFICADAS` en `punto-de-venta-comic-shop` para `8b7c6bda-e0f3-49d6-9888-e8ca445dfec6` del SHA autorizado `fa521e96c86e4052934ec9dcd080aceba06e7443`. El respaldo anterior se conservó en las pruebas simuladas. [Estado](ESTADO_ACTUAL.md#firebase-real-y-antecedentes-de-validación) · [CI de 8363353](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/45707695177) Se probó una venta de un SKU y un pago COP en caja cerrada. El primer bloque agotó los 90 segundos sin observar marca y número juntos. El diagnóstico de solo lectura pasó ocho escenarios simulados, al igual que el piloto antes de su ejecución. [CI de 16f25ae](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/45848393140) · [CI de 4efbe1d](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/45851070342)
 
-## 2026-11-25 — Corrección de los mocks de compatibilidad
+## 2026-11-25 — Reglas y mocks de compatibilidad
 
-- Cloud Shell informó 11/12 casos aprobados. La transición histórica del apartado se detuvo en `existsAfter` antes de publicar. El mock del comprobante posterior al lote permite ejecutar ambas tandas y bloquear ante fallos. Pasaron seis simulaciones. Se conservaron la huella y el respaldo. Quedaba ejecutar el bloque corregido en Cloud Shell. [Script](../scripts/desplegar-reglas-v243-cloud-shell.py)
-
-## 2026-11-25 — Verificación estructural aprobada y reglas autorizadas
-
-- El propietario confirmó cero fallos y pendientes, transporte Pub/Sub verificado y ruleset anterior identificado. Sigue pendiente una prueba activa de entrega de eventos. Autorizó solo `firestore.rules` de `fa521e96c86e4052934ec9dcd080aceba06e7443` en `punto-de-venta-comic-shop`. Se corroboró la huella y se prepararon respaldo, publicación y reversión. Pasaron seis simulaciones de v2.42 y se dio paso a Cloud Shell. [Script](../scripts/desplegar-reglas-v243-cloud-shell.py)
+- Cloud Shell informó 11/12 casos aprobados. La transición histórica del apartado se detuvo en `existsAfter` antes de publicar. El mock del comprobante posterior al lote permite ejecutar ambas tandas y bloquear ante fallos. Pasaron seis simulaciones. Se conservaron la huella y el respaldo. Quedaba ejecutar el bloque corregido en Cloud Shell. [Script](../scripts/desplegar-reglas-v243-cloud-shell.py) El propietario confirmó cero fallos y pendientes, transporte Pub/Sub verificado y ruleset anterior identificado. Sigue pendiente una prueba activa de entrega de eventos. Autorizó solo `firestore.rules` de `fa521e96c86e4052934ec9dcd080aceba06e7443` en `punto-de-venta-comic-shop`. Se corroboró la huella y se prepararon respaldo, publicación y reversión. Pasaron seis simulaciones de v2.42 y se dio paso a Cloud Shell. [Script](../scripts/desplegar-reglas-v243-cloud-shell.py)
 
 ## 2026-11-25 — Alta y verificación estructural de la función
 
