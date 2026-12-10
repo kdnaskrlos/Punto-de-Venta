@@ -1213,3 +1213,197 @@ test('2.0.1: el pendiente de apartado conserva su transporte y no bloquea la col
   assert.deepEqual(leerPendientes('a'), []);
   assert.equal((await getDocFromServer(doc(a, 'apartados', 'ap'))).data().saldo, 15000);
 });
+
+for (const que of ['abono', 'completar', 'abono histórico']) {
+  test('ESC-008/012: ' + que + ' nuevo sobre reserva protegida con opciones apagadas', { timeout: 45000 }, async t => {
+    await preparar();
+    await entorno.withSecurityRulesDisabled(c =>
+      setDoc(doc(c.firestore(), 'ajustes', 'tasas'), { copPorUsd: 4000 }));
+    const a = entorno.authenticatedContext('a').firestore();
+    const b = entorno.authenticatedContext('b').firestore();
+    const { procesar } = servicioVentas();
+    const reserva = cestaApartado('protegido', ['ultimo']);
+    await solicitarApartado(a, 'apartado', reserva.id, reserva.id, reserva);
+    assert.equal(await procesar('a', 'apartado:' + reserva.id), confirmarServidor);
+    const { posA, abrir, esperarSesion, leerPendientes } = await prepararAdaptadores(t, a, null);
+    const apartado = doc(a, 'apartados', reserva.id);
+    await mantenerEnCache(t, apartado);
+    const anterior = (await getDocFromServer(apartado)).data();
+    assert.deepEqual([anterior.procesado, anterior.saldo], [true, 8000]);
+    const caja = doc(b, 'cajas', 'a');
+    const cajaAnterior = (await getDocFromServer(caja)).data();
+    const completar = que === 'completar';
+    const comprobante = completar
+      ? { ...reserva, id: 'nuevo', fecha, abonosPrevios: 3000, pagos: [efectivoCop(4000), efectivoUsd(1)], vuelto: null, tasas: { copPorUsd: 4000 } }
+      : que === 'abono'
+        ? { id: 'nuevo', fecha, pagos: [nequi(1000), efectivoUsd(1)], tasas: { copPorUsd: 4000 } }
+        : { id: 'nuevo', fecha, ...efectivoCop(5000) };
+    const operar = pos => completar ? pos.completarApartado(reserva.id, comprobante) : pos.abonarApartado(reserva.id, comprobante);
+    const operacion = (completar ? 'completar' : 'abono') + ':' + comprobante.id;
+
+    await disableNetwork(a);
+    let sinRed = true;
+    t.after(() => sinRed ? enableNetwork(a) : undefined);
+    navigator.onLine = false;
+    assert.equal((await operar(posA)).estadoSync, 'local_pendiente');
+    const [p] = leerPendientes('a');
+    assert.deepEqual([p.id, p.transporte, p.apartadoId, p.uid, p.proyecto, p.datos.cajaId, p.datos.fecha],
+      [comprobante.id, 'apartado-procesado-v1', reserva.id, 'a', proyecto, 'a', fecha]);
+    const reabierto = abrir('a');
+    await esperarSesion(reabierto);
+    assert.equal((await operar(reabierto)).estadoSync, 'local_pendiente');
+    assert.deepEqual(leerPendientes('a'), [p]);
+    assert.deepEqual((await getDocFromServer(doc(b, 'apartados', reserva.id))).data(), anterior);
+    assert.equal((await getDocFromServer(doc(b, 'ventas', comprobante.id))).exists(), false);
+
+    await enableNetwork(a);
+    sinRed = false;
+    navigator.onLine = true;
+    const solicitud = doc(a, 'usuarios', 'a', 'solicitudesVenta', operacion);
+    const entregada = new Promise((resolve, reject) => {
+      const parar = onSnapshot(solicitud, { includeMetadataChanges: true }, s => {
+        if (s.exists() && !s.metadata.hasPendingWrites) { parar(); procesar('a', operacion).then(resolve, reject); }
+      }, reject);
+      t.after(parar);
+    });
+    assert.deepEqual(await Promise.all([reabierto.verificarCobro(p), entregada]), [confirmarServidor, confirmarServidor]);
+    assert.equal(await procesar('a', operacion), confirmarServidor);
+    assert.equal((await operar(reabierto)).estadoSync, confirmarServidor);
+    assert.deepEqual(leerPendientes('a'), []);
+    const final = (await getDocFromServer(apartado)).data();
+    const ventas = (await getDocsFromServer(collection(b, 'ventas'))).docs.map(s => s.data());
+    assert.deepEqual(final.abonos.slice(0, 1), anterior.abonos);
+    if (completar) {
+      assert.deepEqual([final.estado, final.saldo, final.ventaId, final.abonos.length], ['completado', 0, comprobante.id, 1]);
+      assert.deepEqual(ventas.map(v => [v.id, v.desdeApartado, v.cajaId, v.abonosPrevios, v.pagos, v.tasas.copPorUsd, v.reversoProcesado]),
+        [[comprobante.id, reserva.id, 'a', 3000, comprobante.pagos, 4000, true]]);
+    } else {
+      assert.deepEqual([final.estado, final.saldo, final.ultimoAbono, ventas.length], ['pendiente', 3000, operacion, 0]);
+      const pagos = comprobante.pagos || [efectivoCop(5000)];
+      assert.deepEqual(final.abonos.slice(1).map(({ operacionId, cajaId, forma, monto, equivalenteCop, tasas }) =>
+        [operacionId, cajaId, forma, monto, equivalenteCop, tasas.copPorUsd]),
+      pagos.map(pago => [operacion, 'a', pago.forma, pago.monto, pago.equivalenteCop, comprobante.tasas?.copPorUsd ?? null]));
+    }
+    const { esperadoCaja } = await import('../../js/nucleo/caja.js');
+    assert.deepEqual(esperadoCaja(cajaAnterior, ventas, final.abonos, []), completar
+      ? { 'efectivo-cop': 7000, 'efectivo-usd': 1 }
+      : que === 'abono' ? { 'efectivo-cop': 3000, 'transferencia-cop': 1000, 'efectivo-usd': 1 } : { 'efectivo-cop': 8000 });
+    assert.deepEqual((await getDocFromServer(caja)).data(), cajaAnterior);
+    assert.equal((await getDocFromServer(doc(b, 'productos', 'ultimo'))).data().existencia, 0);
+    const movimientos = await getDocsFromServer(collection(b, 'movimientos'));
+    assert.deepEqual(movimientos.docs.map(s => [s.data().cantidad, s.data().ref]), [[-1, reserva.id]]);
+  });
+}
+
+test('ESC-012/103: un reverso histórico conserva stock y caja en servidor hasta que se confirma', { timeout: 45000 }, async t => {
+  await preparar({ skus: ['reserva-directa'] });
+  const a = entorno.authenticatedContext('a').firestore(), b = entorno.authenticatedContext('b').firestore();
+  const { posA, posB, leerPendientes } = await prepararAdaptadores(t, a, b);
+  const venta = cestaApartado('venta-directa', ['ultimo']);
+  const reserva = cestaApartado('ap-directo', ['reserva-directa']);
+  assert.equal((await posA.guardarVenta({ ...venta, fecha, pagos: [efectivoCop(venta.total)] })).estadoSync, confirmarServidor);
+  assert.equal((await posA.guardarApartado({ ...reserva, fecha, abonos: reserva.pagos })).estadoSync, confirmarServidor);
+
+  await mantenerEnCache(t, doc(b, 'cajas', 'a'));
+  const vistos = {};
+  for (const [coleccion, id] of [['ventas', venta.id], ['apartados', reserva.id]]) {
+    await new Promise(resolve => {
+      t.after(posB.escuchar(coleccion, lista => {
+        const actual = lista.find(d => d.id === id);
+        if (actual) { vistos[coleccion] = actual; resolve(); }
+      }));
+    });
+  }
+
+  await disableNetwork(b);
+  let sinRed = true;
+  t.after(() => sinRed ? enableNetwork(b) : undefined);
+  navigator.onLine = false;
+  assert.deepEqual(await posB.anularVenta(venta.id, 'Control sin red'), { ok: true, offline: true });
+  assert.deepEqual(await posB.cancelarApartado(reserva.id, 'Control sin red'), { ok: true, offline: true });
+  assert.deepEqual([vistos.ventas.pendienteLocal, vistos.apartados.pendienteLocal], [true, true]);
+  const leer = (col, id) => getDocFromServer(doc(a, col, id)).then(s => s.data());
+  assert.deepEqual([(await leer('ventas', venta.id)).estado, (await leer('apartados', reserva.id)).estado], ['ok', 'pendiente']);
+  assert.equal((await leer('cajas', 'a')).movimientos, undefined);
+  assert.equal((await leer('productos', 'ultimo')).existencia, 0);
+  assert.equal((await leer('productos', 'reserva-directa')).existencia, 0);
+
+  navigator.onLine = true;
+  await enableNetwork(b);
+  sinRed = false;
+  assert.equal(await posB.esperarSubidas(), true);
+  const estado = async (col, id) => {
+    let parar;
+    try {
+      return await new Promise(resolve => {
+        parar = posB.escuchar(col, lista => {
+          const actual = lista.find(d => d.id === id);
+          if (actual && !actual.pendienteLocal) resolve(actual);
+        });
+        t.after(parar);
+      });
+    } finally { parar?.(); }
+  };
+  const [v, ap] = await Promise.all([estado('ventas', venta.id), estado('apartados', reserva.id)]);
+  assert.deepEqual([v.estado, ap.estado, ap.saldo], ['anulada', 'cancelado', 8000]);
+  assert.deepEqual(ap.abonos.map(p => [p.monto, p.cajaId]), [[3000, 'a']]);
+  assert.deepEqual((await leer('cajas', 'a')).movimientos.map(m => [m.tipo, m.forma, m.monto]), [['salida', 'efectivo-cop', 11000]]);
+  assert.equal((await leer('productos', 'ultimo')).existencia, 1);
+  assert.equal((await leer('productos', 'reserva-directa')).existencia, 1);
+  assert.deepEqual(leerPendientes('b'), []);
+});
+
+test('ESC-012/104: dos reversos pequeños ya encolados conservan transporte e ID al apagar opciones', { timeout: 45000 }, async t => {
+  await preparar({ skus: ['reserva-en-cola'] });
+  const a = entorno.authenticatedContext('a').firestore(), b = entorno.authenticatedContext('b').firestore();
+  const { posA, abrir, esperarSesion, leerPendientes } = await prepararAdaptadores(t, a, b);
+  const venta = cestaApartado('venta-en-cola', ['ultimo']);
+  const reserva = cestaApartado('ap-en-cola', ['reserva-en-cola']);
+  assert.equal((await posA.guardarVenta({ ...venta, fecha, pagos: [efectivoCop(venta.total)] })).estadoSync, confirmarServidor);
+  assert.equal((await posA.guardarApartado({ ...reserva, fecha, abonos: reserva.pagos })).estadoSync, confirmarServidor);
+  const ventaRef = doc(b, 'ventas', venta.id), reservaRef = doc(b, 'apartados', reserva.id);
+  await Promise.all([mantenerEnCache(t, ventaRef), mantenerEnCache(t, reservaRef)]);
+  const activado = abrir('b', { ventasAtomicas: true, apartadosAtomicos: true });
+  await esperarSesion(activado);
+  await disableNetwork(b);
+  let sinRed = true;
+  t.after(() => sinRed ? enableNetwork(b) : undefined);
+  navigator.onLine = false;
+  assert.equal((await activado.anularVenta(venta.id, 'Motivo original')).estadoSync, 'local_pendiente');
+  assert.equal((await activado.cancelarApartado(reserva.id, 'Motivo original')).estadoSync, 'local_pendiente');
+  const cola = leerPendientes('b');
+  assert.deepEqual(cola.map(p => [p.que, p.transporte, p.datos.objetivoId]), [
+    ['anular', 'anulacion-procesada-v1', venta.id], ['cancelar', 'apartado-procesado-v1', reserva.id],
+  ]);
+
+  const reabierto = abrir('b');
+  await esperarSesion(reabierto);
+  assert.equal((await reabierto.anularVenta(venta.id, 'Reintento')).estadoSync, 'local_pendiente');
+  assert.equal((await reabierto.cancelarApartado(reserva.id, 'Reintento')).estadoSync, 'local_pendiente');
+  assert.deepEqual(leerPendientes('b'), cola);
+  assert.equal((await reabierto.obtener('ventas', venta.id)).estado, 'ok');
+  assert.equal((await reabierto.obtener('apartados', reserva.id)).estado, 'pendiente');
+
+  await enableNetwork(b);
+  sinRed = false;
+  navigator.onLine = true;
+  const { procesar } = servicioVentas();
+  for (const p of cola) {
+    const id = p.que + ':' + p.id;
+    const recepcion = new Promise((resolve, reject) => {
+      const parar = onSnapshot(doc(b, 'usuarios', 'b', 'solicitudesVenta', id), { includeMetadataChanges: true }, s => {
+        if (s.exists() && !s.metadata.hasPendingWrites) { parar(); procesar('b', id).then(resolve, reject); }
+      }, reject);
+      t.after(parar);
+    });
+    assert.deepEqual(await Promise.all([reabierto.verificarCobro(p), recepcion]), [confirmarServidor, confirmarServidor]);
+    assert.equal(await procesar('b', id), confirmarServidor);
+  }
+  assert.deepEqual(leerPendientes('b'), []);
+  assert.equal((await getDocFromServer(ventaRef)).data().anulacion.motivo, 'Motivo original');
+  const ap = (await getDocFromServer(reservaRef)).data();
+  assert.deepEqual([ap.cancelacion.motivo, ap.saldo, ap.abonos.length], ['Motivo original', 8000, 1]);
+  const caja = (await getDocFromServer(doc(b, 'cajas', 'a'))).data();
+  assert.deepEqual(caja.movimientos.map(m => [m.ventaId, m.forma, m.monto]), [[venta.id, 'efectivo-cop', 11000]]);
+  for (const sku of ['ultimo', 'reserva-en-cola']) assert.equal((await getDocFromServer(doc(b, 'productos', sku))).data().existencia, 1);
+});

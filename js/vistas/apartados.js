@@ -190,7 +190,10 @@ function abrirDetalle(ctx, ap) {
       const motivo = await pedirMotivo({ titulo: 'Cancelar apartado', boton: 'Cancelar apartado', peligro: true });
       if (!motivo) return;
       const r = await ctx.almacen.cancelarApartado(ap.id, motivo);
-      toast(r.ok ? 'Apartado cancelado' : 'No se pudo cancelar', { malo: !r.ok });
+      const mensaje = !r.ok
+        ? (r.estadoSync === RECHAZADA_CONFLICTO ? 'Cancelación en conflicto. Avisa a gestión.' : 'No se pudo cancelar')
+        : (r.estadoSync === LOCAL_PENDIENTE || r.offline ? 'Cancelación pendiente de sincronización' : 'Apartado cancelado');
+      toast(mensaje, { malo: !r.ok });
     }) }, 'Cancelar') : null,
     h('button', { class: 'btn', id: 'ap-abonar', onclick: () => ir(() => abrirPago(ctx, ap, 'abonar')) }, 'Abonar'),
     h('button', { class: 'btn primary', id: 'ap-completar', onclick: () => ir(() => abrirPago(ctx, ap, 'completar')) }, 'Completar')) : null;

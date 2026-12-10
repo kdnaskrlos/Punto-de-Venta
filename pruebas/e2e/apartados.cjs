@@ -74,12 +74,31 @@ casos('apartados', [
     await p.click('.apartado'); await p.click('#ap-cancelar');
     await p.fill('#motivo', 'El cliente no volvió');
     await p.click('#motivo-final');
+    await p.getByRole('status').filter({ hasText: 'Apartado cancelado' }).waitFor();
     await p.waitForFunction(() => !document.querySelector('.apartado')); // sale de Pendientes
     await p.click('.filtro-ap button:has-text("Todos")');
     await p.waitForFunction(() => document.querySelector('.apartado .ap-et-saldo')?.textContent === 'Cancelado');
     a.strictEqual(await existencia(p, 'J-L'), 5);
     a.deepStrictEqual(p.errores, []);
   }],
+  ...[
+    ['encolada', { ok: true, offline: true, estadoSync: 'local_pendiente' }, 'Cancelación pendiente de sincronización'],
+    ['histórica sin respuesta', { ok: true, offline: true }, 'Cancelación pendiente de sincronización'],
+    ['rechazada', { ok: false, error: 'conflicto', estadoSync: 'rechazada_conflicto' }, 'Cancelación en conflicto. Avisa a gestión.'],
+  ].map(([estado, resultado, mensaje]) => ['ESC-103: cancelación ' + estado, async (env, a) => {
+    const p = await env.pagina({ usuario: 'admin', caja: true, ruta: '/vender' });
+    await apartar(p, null);
+    await p.evaluate(r => { window.__pos.ctx.almacen.cancelarApartado = async () => r; }, resultado);
+    await p.click('.side .nav[aria-label="Apartados"]');
+    await p.click('.apartado');
+    await p.click('#ap-cancelar');
+    await p.fill('#motivo', 'Control');
+    await p.click('#motivo-final');
+    const aviso = p.locator('.toast').last();
+    await aviso.waitFor();
+    a.strictEqual(await aviso.innerText(), mensaje);
+    a.strictEqual(await aviso.evaluate(el => el.classList.contains('malo')), !resultado.ok);
+  }]),
   ['Sin apartados explica cómo se crean', async (env, a) => {
     const p = await env.pagina({ ruta: '/apartados' });
     a.match(await p.innerText('.vista'), /en la pantalla de cobro con «Apartar»/);

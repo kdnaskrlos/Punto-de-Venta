@@ -121,13 +121,18 @@ registrarVista('/inicio', {
       }
       tiles.replaceChildren(...lista);
       if (!cargando) llegaron = true;
+      const responder = async (id, aprobada) => {
+        const r = await ctx.almacen.responderAutorizacion(id, aprobada);
+        toast(!r.ok ? 'No se pudo responder la autorización'
+          : r.offline ? 'Respuesta pendiente de sincronización' : aprobada ? 'Aprobado' : 'Rechazado', { malo: !r.ok });
+      };
       const pendientes = autorizaciones.filter(a => a.estado === 'pendiente');
       auts.replaceChildren(...(ctx.puedeVer('aprobarDescuento') && pendientes.length ? [h('h2', { class: 'sec-t' }, icono('porcentaje'), 'Autorizaciones de descuento'),
         ...pendientes.map(a => h('div', { class: 'autorizacion tarjeta' },
           h('div', {}, h('b', {}, `@${a.solicita} pide ${a.tipo === 'monto' ? fmtCop(a.valor) + ' COP' : a.pct + '%'} de descuento`), h('div', { class: 'nota' }, `Sobre ${fmtCop(a.subtotal || 0)} · ${a.motivo || ''}`)),
           h('div', { class: 'acciones' },
-            h('button', { class: 'btn', onclick: e => unaVez(e.currentTarget, async () => { await ctx.almacen.responderAutorizacion(a.id, false); toast('Rechazado'); })() }, 'Rechazar'),
-            h('button', { class: 'btn primary', onclick: e => unaVez(e.currentTarget, async () => { const r = await ctx.almacen.responderAutorizacion(a.id, true); toast(r.ok ? 'Aprobado' : 'No se pudo', { malo: !r.ok }); })() }, 'Aprobar'))))] : []));
+            h('button', { class: 'btn', onclick: e => unaVez(e.currentTarget, () => responder(a.id, false))() }, 'Rechazar'),
+            h('button', { class: 'btn primary', onclick: e => unaVez(e.currentTarget, () => responder(a.id, true))() }, 'Aprobar'))))] : []));
       const alerta = (txt, detalle) => h('div', { class: 'aviso grave' }, icono('alerta'), h('div', {}, h('b', {}, txt), detalle ? h('div', { class: 'nota' }, detalle) : null));
       const cierres = cajas.filter(c => c.estado === 'cerrada' && c.cierre?.fecha >= inicioDia(dia) && (c.cierre.filas || []).some(f => f.nivel !== 'ok'));
       // v2.26: conflictos de sincronización (rechazadas o que dejaron existencia negativa), primero y en rojo.

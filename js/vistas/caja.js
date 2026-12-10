@@ -33,7 +33,7 @@ async function confirmarApertura(ctx, raiz, boton) {
   boton.disabled = false;
   if (!r.ok) { toast(r.error === 'ya-abierta' ? 'Ya tienes una caja abierta' : 'No se pudo abrir', { malo: true }); return false; }
   document.activeElement?.blur();
-  toast('Caja abierta');
+  toast(r.offline ? 'Apertura pendiente de sincronización' : 'Caja abierta');
   return true;
 }
 
@@ -105,7 +105,9 @@ async function arquearYAbrir(ctx, caja, alAbrir) {
       const a = await ctx.almacen.abrirCaja({ COP: c['efectivo-cop'] || 0, USD: c['efectivo-usd'] || 0, BS: c['efectivo-bs'] || 0 });
       if (!a.ok && a.error !== 'ya-abierta') return 'No se pudo abrir la caja';
       ctx.porArquear = (ctx.porArquear || []).filter(x => x.id !== caja.id);
-      toast('Caja abierta'); alAbrir && alAbrir();
+      toast(a.offline ? 'Apertura pendiente de sincronización'
+        : r.offline ? 'Arqueo pendiente de sincronización' : 'Caja abierta');
+      alAbrir && alAbrir();
       return null;
     },
   });
@@ -132,7 +134,7 @@ function abrirMovimiento(ctx, caja) {
     if (!motivo.value.trim()) { err.textContent = 'Escribe el motivo'; return; }
     const r = await ctx.almacen.movimientoCaja(caja.id, { tipo, forma: f.id, moneda: f.moneda, monto: n, motivo: motivo.value.trim() });
     if (!r.ok) { err.textContent = 'No se pudo guardar'; return; }
-    v.cerrar(); toast(tipo === 'salida' ? 'Salida guardada' : 'Entrada guardada');
+    v.cerrar(); toast(r.offline ? 'Movimiento pendiente de sincronización' : tipo === 'salida' ? 'Salida guardada' : 'Entrada guardada');
   }));
 }
 
@@ -186,7 +188,7 @@ function abrirCierre(ctx, caja, esperado) {
     async alConfirmar(datos) {
       const r = await ctx.almacen.cerrarCaja(caja.id, datos);
       if (!r.ok) return 'No se pudo cerrar';
-      toast('Caja cerrada'); return null;
+      toast(r.offline ? 'Cierre pendiente de sincronización' : 'Caja cerrada'); return null;
     } });
 }
 
@@ -247,7 +249,12 @@ function historial(ctx, cerradas, ventasPorCaja, apartados) {
       return h('div', { class: 'caja-cerrada', role: 'button', tabindex: '0', 'data-caja': c.id, onclick: ver, onkeydown: e => { if (e.key === 'Enter') ver(); } },
         h('div', {}, h('b', {}, `@${c.usuario}`), h('div', { class: 'nota' }, `${fechaHora(c.abierta)}${c.cierre?.nota ? ' · ' + c.cierre.nota : ''}`)),
         h('span', { class: `est ${NIVEL[peor]}` }, res.monto ? `${res.titulo} ${res.monto.replace(' COP', '')}` : res.titulo),
-        ctx.puedeVer('reabrirCaja') ? h('button', { class: 'btn', onclick: async e => { e.stopPropagation(); const r = await ctx.almacen.reabrirCaja(c.id); toast(r.ok ? 'Caja reabierta' : r.error === 'ya-abierta' ? 'Esa persona ya tiene otra caja abierta' : 'No se pudo reabrir', { malo: !r.ok }); } }, 'Reabrir') : null);
+        ctx.puedeVer('reabrirCaja') ? h('button', { class: 'btn', onclick: async e => {
+          e.stopPropagation();
+          const r = await ctx.almacen.reabrirCaja(c.id);
+          toast(r.ok ? (r.offline ? 'Reapertura pendiente de sincronización' : 'Caja reabierta')
+            : r.error === 'ya-abierta' ? 'Esa persona ya tiene otra caja abierta' : 'No se pudo reabrir', { malo: !r.ok });
+        } }, 'Reabrir') : null);
     }));
 }
 

@@ -2,6 +2,12 @@
 
 Entradas recientes primero. Mantén cada ronda en 3–5 líneas, con fecha, cambios, comprobaciones, bloqueos y próxima acción cuando corresponda. Si la bitácora supera 150 líneas, resume las rondas antiguas y conserva sus referencias a PR e incidencias. Registra las decisiones permanentes verificadas en [AGENTS.md](../AGENTS.md) y el panorama vigente en [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
 
+## 2026-12-10 — Auditoría crítica del PR #27
+
+- Se reprodujeron y corrigieron la pérdida de la ruta procesada al apagar interruptores y los avisos prematuros de reversos, caja, inventario y descuentos. [Auditoría](AUDITORIA-2.0.1-PR27.md)
+- RED/GREEN documentado con datos sintéticos. Se verificaron saldos, caja, stock y colas en Firestore Emulator y se probaron los estados operativos en Chromium. La CI aprobada corresponde a `2431d82`. [CI](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/48181690832)
+- Siguiente acción. Ensayar el corte en Firebase aislado y PWA instaladas de Windows y Android con los interruptores apagados y la caja original ausente de la caché. [Estado](ESTADO_ACTUAL.md#fase-2--consolidación-del-núcleo)
+
 ## 2026-12-08 — Protocolo de calidad inspirado en ECC
 
 - El propietario aprobó incorporar prácticas seleccionadas: seis skills nuevas, enrutamiento desde pos-contexto, auditoría por riesgo y verificación por evidencia. [Protocolo](PROTOCOLO-CALIDAD.md)
@@ -120,12 +126,9 @@ Entradas recientes primero. Mantén cada ronda en 3–5 líneas, con fecha, camb
 
 - Cloud Shell confirmó `V-0004` por recuperación directa. La segunda solicitud `qa-v243-eventarc-20261126-0d59dccc` llegó a `procesarventapos-00002-pas` a las `16:54:00.508707Z`, recibió HTTP 204 y quedó pendiente. RED reprodujo el rechazo con `namespace` vacío. GREEN admitió la base predeterminada y las variantes de ruta con validación del recurso, y conservó una sola venta, movimiento y número ante entregas repetidas en el emulador. El aviso registra un código sin datos de la solicitud. La cabecera real no consta en el aviso anterior. [SDK](https://github.com/firebase/firebase-functions/blob/v7.4.0/src/v2/providers/firestore.ts#L1026) · [Regresión](../pruebas/firebase/cestas-atomicas.cjs) Pasó la simulación de autorización y despliegue con manifiesto nuevo. Siguiente acción. Autorizar el PATCH exclusivo desde una sesión nueva y conservar la solicitud pendiente. [Procedimiento](../scripts/actualizar-funcion-v243-cloud-shell.py)
 
-## 2026-11-26 — Revisión activa y recuperación directa preparada
+## 2026-11-26 — Revisión activa, recuperación directa y validación funcional
 
 - Cloud Tasks devolvió `RECUPERACION_NO_VERIFICADA` y los registros posteriores a las 16:25 UTC quedaron vacíos. Se abandonó esa vía. La envoltura directa de `atenderVenta` del SHA `9339da4` pasó sintaxis y cuatro escenarios simulados. [Script](../scripts/recuperar-venta-v243-cloud-shell.py) · [CI](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/45852855011)
-
-## 2026-11-26 — Validación funcional simplificada
-
 - El propietario cerró la auditoría exhaustiva y priorizó un POS operativo, estable y seguro. Cloud Shell se detuvo ante diferencias en el snapshot antes del PATCH. Se simplificó el procedimiento existente. Reutiliza el manifiesto, limita el cambio a fuente y etiqueta SHA y concilia la venta original por ID. Las pruebas aprobadas del candidato siguen vigentes. [CI](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/45852855011) Se comprobó con una simulación que un cambio de metadatos permite continuar y que la fuente anterior sirve para revertir. Siguiente acción. Autorizar el bloque simplificado y registrar el resultado real. [Script](../scripts/actualizar-funcion-v243-cloud-shell.py)
 
 ## 2026-11-26 — Corrección de la entrega Firestore de procesarVentaPos
@@ -136,12 +139,9 @@ Entradas recientes primero. Mantén cada ronda en 3–5 líneas, con fecha, camb
 
 - Cloud Shell informó `REGLAS_V243_VERIFICADAS` en `punto-de-venta-comic-shop` para `8b7c6bda-e0f3-49d6-9888-e8ca445dfec6` del SHA autorizado `fa521e96c86e4052934ec9dcd080aceba06e7443`. El respaldo anterior se conservó en las pruebas simuladas. [Estado](ESTADO_ACTUAL.md#firebase-real-y-antecedentes-de-validación) · [CI de 8363353](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/45707695177) Se probó una venta de un SKU y un pago COP en caja cerrada. El primer bloque agotó los 90 segundos sin observar marca y número juntos. El diagnóstico de solo lectura pasó ocho escenarios simulados, al igual que el piloto antes de su ejecución. [CI de 16f25ae](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/45848393140) · [CI de 4efbe1d](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/45851070342)
 
-## 2026-11-25 — Reglas y mocks de compatibilidad
+## 2026-11-25 — Reglas, compatibilidad y alta de la función
 
 - Cloud Shell informó 11/12 casos aprobados. La transición histórica del apartado se detuvo en `existsAfter` antes de publicar. El mock del comprobante posterior al lote permite ejecutar ambas tandas y bloquear ante fallos. Pasaron seis simulaciones. Se conservaron la huella y el respaldo. Quedaba ejecutar el bloque corregido en Cloud Shell. [Script](../scripts/desplegar-reglas-v243-cloud-shell.py) El propietario confirmó cero fallos y pendientes, transporte Pub/Sub verificado y ruleset anterior identificado. Sigue pendiente una prueba activa de entrega de eventos. Autorizó solo `firestore.rules` de `fa521e96c86e4052934ec9dcd080aceba06e7443` en `punto-de-venta-comic-shop`. Se corroboró la huella y se prepararon respaldo, publicación y reversión. Pasaron seis simulaciones de v2.42 y se dio paso a Cloud Shell. [Script](../scripts/desplegar-reglas-v243-cloud-shell.py)
-
-## 2026-11-25 — Alta y verificación estructural de la función
-
 - El propietario informó fallos iniciales de IAM y Policy Troubleshooter. Se prepararon el alta por la API v2, la restauración de agentes y un preflight con IAM Credentials y `testIamPermissions`. Pasaron sintaxis y los escenarios simulados. [Script](../scripts/desplegar-funcion-v243-cloud-shell.sh) Se confirmó la revisión `procesarventapos-00001-mem` con 100 % del tráfico y el disparador `procesarventapos-790966` en `nam5`. El verificador se ajustó para reconocer `destination.cloudFunction` y permitir la ausencia de `conditions`. Pasaron siete casos simulados. El alcance era estructural y las reglas de `fa521e9` requerían autorización separada. [Verificador](../scripts/verificar-funcion-v243-cloud-shell.py) · [Eventarc](https://docs.cloud.google.com/eventarc/docs/reference/rest/v1/projects.locations.triggers)
 
 ## 2026-11-25 — Preparación y precheck de Firebase real

@@ -30,6 +30,12 @@ casos('detalle histórico de ventas', [
       /Vuelto entregado\s+USD\s+−3,00\s+COP\s+−600/, /Equivalente en COP\s+12\.600 COP/,
       /Ajuste por redondeo\s+25 COP/, /Importe neto cobrado\s+48\.025 COP/]) a.match(texto, r);
   }],
+  ['ESC-103: una anulación local se muestra pendiente en el historial', async (env, a) => {
+    const { p, detalle } = await abrir(env, { estado: 'anulada', pendienteLocal: true, anulacion: { motivo: 'Control' } });
+    a.strictEqual(await p.locator('.venta-hoy .est').innerText(), 'Por sincronizar');
+    a.strictEqual(await detalle.locator('.est').innerText(), 'Por sincronizar');
+    a.doesNotMatch(await detalle.innerText(), /Devolución registrada/);
+  }],
   ['Móvil conserva el vuelto histórico y señala una venta anulada', async (env, a) => {
     const { p, detalle } = await abrir(env, {
       estado: 'anulada', anulacion: { motivo: 'Prueba de anulación' },
