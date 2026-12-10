@@ -4,7 +4,7 @@
 const PUBLICACION = null;
 const CACHE = PUBLICACION?.cache || 'pos-v2.43.2';
 // Generada con node pruebas/pwa/huella.cjs al preparar la publicación.
-const HUELLA_APP = '67774f02a9d3164b381bcd3359ad2c2e87eeb7ef1305cec3884585c235b624ea';
+const HUELLA_APP = '0c2640df4419be92c58a0ffb5ca1b05c47d98efdd84dc5b7f2d70461778dbfcf';
 const ANTERIOR = 'pos-v2.35';
 const LIBS = 'libs-v1';
 const FOTOS = 'fotos-v1';

@@ -720,19 +720,25 @@ export function crearFirebase(config, { ventasAtomicas = false, apartadosAtomico
       if (sesion?.uid !== actor.uid) return NO('sesion');
       if (!venta) return NO('no-existe');
       if (venta.estado === 'anulada') return NO('ya-anulada');
-      if (ventasAtomicas || venta.reversoProcesado || Object.keys(porSku(venta.lineas)).length > MAX_SKUS_REVERSO_DIRECTO) {
+      const procesar = async () => {
         await esperarCaja();
         if (sesion?.uid !== actor.uid) return NO('sesion');
         const refId = nuevoId();
         return solicitarCobroProcesado({ que: 'anular', id: refId, apartadoId: null },
           { id: refId, objetivoId: id, fecha: ahora(), motivo }, miCaja?.id ?? null, actor);
+      };
+      if (ventasAtomicas || venta.reversoProcesado || Object.keys(porSku(venta.lineas)).length > MAX_SKUS_REVERSO_DIRECTO) {
+        return procesar();
       }
+      const original = venta.cajaId ? await api.obtener('cajas', venta.cajaId) : null;
+      if (sesion?.uid !== actor.uid) return NO('sesion');
+      // Sin lectura de la caja original, el procesador decide con el estado del servidor.
+      if (venta.cajaId && !original) return procesar();
       const clave = 'anular:' + id;
       if (enCurso.has(clave)) return NO('ya-anulada');
       enCurso.add(clave);
       const fallo = err => { enCurso.delete(clave); return NO(err); };
       const v = venta;
-      const original = v.cajaId ? await api.obtener('cajas', v.cajaId) : null;
       const caja = original?.estado === 'abierta' ? original : miCaja;
       if (!caja) return fallo('sin-caja');
       const apartado = v.desdeApartado ? await api.obtener('apartados', v.desdeApartado) : null;

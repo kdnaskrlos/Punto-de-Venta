@@ -1407,3 +1407,103 @@ test('ESC-012/104: dos reversos pequeños ya encolados conservan transporte e ID
   assert.deepEqual(caja.movimientos.map(m => [m.ventaId, m.forma, m.monto]), [[venta.id, 'efectivo-cop', 11000]]);
   for (const sku of ['ultimo', 'reserva-en-cola']) assert.equal((await getDocFromServer(doc(b, 'productos', sku))).data().existencia, 1);
 });
+
+test('ESC-012/049/101/103/104: anular sin caja original en caché', { timeout: 90000 }, async t => {
+  const destinos = ['original', 'alternativa', 'conflicto'];
+  await preparar({ skus: destinos });
+  const a = entorno.authenticatedContext('a').firestore(), b = entorno.authenticatedContext('b').firestore();
+  const auditor = entorno.authenticatedContext('g').firestore();
+  const { posA, posB, abrir, esperarSesion, leerPendientes, revisarPendientes } = await prepararAdaptadores(t, a, b);
+  const leer = (col, id) => getDocFromServer(doc(auditor, col, id)).then(s => s.data());
+  const ventas = new Map();
+  for (const destino of destinos) {
+    const venta = { ...cestaApartado('caja-sin-cache-' + destino, [destino]), fecha, pagos: [efectivoCop(9000), efectivoUsd(1)],
+      tasas: { copPorUsd: 4000 }, vuelto: { partes: [efectivoCop(2000)], equivalenteCop: 2000 } };
+    assert.equal((await posA.guardarVenta(venta)).estadoSync, confirmarServidor);
+    ventas.set(destino, venta);
+  }
+  await mantenerEnCache(t, doc(b, 'cajas', 'b'));
+
+  for (const destino of destinos) await t.test(destino, async t => {
+    const venta = ventas.get(destino);
+    const ventaEnB = doc(b, 'ventas', venta.id);
+    await mantenerEnCache(t, ventaEnB);
+    const comprobante = await leer('ventas', venta.id);
+    assert.equal(comprobante.cajaId, 'a');
+    const cajasAntes = new Map();
+    for (const id of ['a', 'b']) cajasAntes.set(id, (await leer('cajas', id)).movimientos || []);
+
+    await disableNetwork(b);
+    let desconectado = true;
+    t.after(() => desconectado ? enableNetwork(b) : undefined);
+    navigator.onLine = false;
+    assert.equal(await posB.obtener('cajas', 'a'), null);
+    assert.equal((await posB.obtener('cajas', 'b')).estado, 'abierta');
+
+    const resultado = await posB.anularVenta(venta.id, 'Motivo original');
+    assert.deepEqual((await posB.obtener('cajas', 'b')).movimientos || [], cajasAntes.get('b'), 'Un fallo de caché no debe imputar el reverso a la caja local');
+    assert.deepEqual(resultado, { ok: true, offline: true, estadoSync: 'local_pendiente' });
+    const [pendiente] = leerPendientes('b');
+    assert.deepEqual([pendiente.que, pendiente.transporte, pendiente.uid, pendiente.proyecto,
+      pendiente.datos.objetivoId, pendiente.datos.cajaId, pendiente.datos.motivo, pendiente.datos.offline],
+    ['anular', 'anulacion-procesada-v1', 'b', proyecto, venta.id, 'b', 'Motivo original', true]);
+    const reabierto = abrir('b');
+    const sesion = await esperarSesion(reabierto);
+    assert.deepEqual(await reabierto.anularVenta(venta.id, 'Motivo de reintento'), resultado);
+    assert.deepEqual(leerPendientes('b'), [pendiente]);
+    assert.equal((await reabierto.obtener('ventas', venta.id)).estado, 'ok');
+    assert.equal((await leer('ventas', venta.id)).estado, 'ok');
+    assert.equal((await leer('productos', destino)).existencia, 0);
+    for (const id of ['a', 'b']) assert.deepEqual((await leer('cajas', id)).movimientos || [], cajasAntes.get(id));
+
+    // El servidor ve el estado al procesar, que puede haber cambiado durante la desconexión.
+    if (destino !== 'original') await entorno.withSecurityRulesDisabled(async c => {
+      const db = c.firestore();
+      await updateDoc(doc(db, 'cajas', 'a'), { estado: 'cerrada' });
+      if (destino === 'conflicto') await updateDoc(doc(db, 'cajas', 'b'), { estado: 'cerrada' });
+    });
+    await enableNetwork(b);
+    desconectado = false;
+    navigator.onLine = true;
+    const ref = 'anular:' + pendiente.id;
+    const { procesar } = servicioVentas();
+    const recepcion = new Promise((resolve, reject) => {
+      const parar = onSnapshot(doc(b, 'usuarios', 'b', 'solicitudesVenta', ref), { includeMetadataChanges: true }, s => {
+        if (s.exists() && !s.metadata.hasPendingWrites) { parar(); procesar('b', ref).then(resolve, reject); }
+      }, reject);
+      t.after(parar);
+    });
+    const esperado = destino === 'conflicto' ? rechazarServidor : confirmarServidor;
+    const conciliacion = revisarPendientes({ sesion, almacen: reabierto });
+    assert.equal(await recepcion, esperado);
+    await conciliacion;
+    assert.equal(await procesar('b', ref), esperado);
+    assert.deepEqual(leerPendientes('b'), []);
+
+    const marca = (await getDocFromServer(doc(b, 'usuarios', 'b', 'operacionesCobro', ref))).data();
+    assert.equal(marca.estadoSync, esperado);
+    const final = await leer('ventas', venta.id);
+    assert.deepEqual([final.pagos, final.tasas, final.vuelto, final.cajaId],
+      [comprobante.pagos, comprobante.tasas, comprobante.vuelto, 'a']);
+    const aplicada = destino !== 'conflicto';
+    assert.equal(final.estado, aplicada ? 'anulada' : 'ok');
+    assert.equal(final.anulacion?.motivo, aplicada ? 'Motivo original' : undefined);
+    assert.equal((await leer('productos', destino)).existencia, aplicada ? 1 : 0);
+    const inventario = await getDocsFromServer(query(collection(auditor, 'movimientos'), where('ref', '==', venta.id)));
+    assert.deepEqual(inventario.docs.map(s => s.data().cantidad).sort(), aplicada ? [-1, 1] : [-1]);
+    const eventos = await getDocsFromServer(query(collection(auditor, 'eventos'), where('tipo', '==', 'venta.anulada')));
+    assert.equal(eventos.docs.filter(s => s.data().ref.id === venta.id).length, aplicada ? 1 : 0);
+    if (!aplicada) {
+      const conflicto = await leer('conflictos', marca.conflictoId);
+      assert.deepEqual([conflicto.motivo, conflicto.uid, conflicto.datos], ['caja', 'b', pendiente.datos]);
+    }
+    for (const id of ['a', 'b']) {
+      const caja = await leer('cajas', id);
+      const destinoId = destino === 'original' ? 'a' : destino === 'alternativa' ? 'b' : null;
+      const previos = cajasAntes.get(id), movimientos = caja.movimientos || [];
+      assert.deepEqual(movimientos.slice(0, previos.length), previos);
+      assert.deepEqual(movimientos.slice(previos.length).map(m => [m.tipo, m.forma, m.monto, m.ventaId]),
+        id === destinoId ? [['salida', 'efectivo-cop', 7000, venta.id], ['salida', 'efectivo-usd', 1, venta.id]] : []);
+    }
+  });
+});
