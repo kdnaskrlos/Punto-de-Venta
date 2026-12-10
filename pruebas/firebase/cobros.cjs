@@ -1507,3 +1507,88 @@ test('ESC-012/049/101/103/104: anular sin caja original en caché', { timeout: 9
     }
   });
 });
+
+// Matriz de corte del SHA aprobado. Se ejecuta aparte para hacer visible el
+// posible fallo de caja con caché obsoleta sin convertirlo en un éxito esperado.
+test('QA 2.0.1 · estado de caja original cambia durante la desconexión', {
+  skip: process.env.POS_QA_ESTADO_CAJA !== '1', timeout: 90000,
+}, async t => {
+  const casos = [];
+  for (const activado of [false, true]) {
+    for (const enCache of ['cerrada', 'abierta']) {
+      casos.push({ activado, enCache, sku: 'deriva-' + enCache + '-' + String(activado) });
+    }
+  }
+  await preparar({ skus: casos.map(caso => caso.sku) });
+  const a = entorno.authenticatedContext('a').firestore(), b = entorno.authenticatedContext('b').firestore();
+  const g = entorno.authenticatedContext('g').firestore();
+  const { posA, abrir, esperarSesion, leerPendientes } = await prepararAdaptadores(t, a, b);
+  const leer = (col, id) => getDocFromServer(doc(g, col, id)).then(s => s.data());
+  const prepararEstado = estado => entorno.withSecurityRulesDisabled(c =>
+    updateDoc(doc(c.firestore(), 'cajas', 'a'), { estado }));
+  for (const { sku } of casos) {
+    const cesta = cestaApartado(sku, [sku]);
+    const venta = { ...cesta, fecha, pagos: [efectivoCop(9000), efectivoUsd(1)],
+      tasas: { copPorUsd: 4000 }, vuelto: { partes: [efectivoCop(2000)], equivalenteCop: 2000 } };
+    assert.equal((await posA.guardarVenta(venta)).estadoSync, confirmarServidor);
+  }
+
+  for (const { activado, enCache, sku } of casos) {
+    const servidor = enCache === 'abierta' ? 'cerrada' : 'abierta';
+    const modo = activado ? 'activos' : 'apagados';
+    await t.test(modo + ' · ' + enCache + ' → ' + servidor, async t => {
+      const pos = abrir('b', { ventasAtomicas: activado, apartadosAtomicos: activado });
+      await esperarSesion(pos);
+      await prepararEstado(enCache);
+      const cajaOriginal = doc(b, 'cajas', 'a');
+      await mantenerEnCache(t, cajaOriginal);
+      await mantenerEnCache(t, doc(b, 'ventas', sku));
+      assert.equal((await getDocFromServer(cajaOriginal)).data().estado, enCache);
+      const cajas = ['a', 'b'];
+      const movimientosAntes = await Promise.all(cajas.map(async id => (await leer('cajas', id)).movimientos || []));
+      await disableNetwork(b);
+      let desconectada = true;
+      t.after(() => desconectada ? enableNetwork(b) : undefined);
+      navigator.onLine = false;
+      await prepararEstado(servidor);
+      assert.equal((await leer('cajas', 'a')).estado, servidor);
+      assert.equal((await pos.obtener('cajas', 'a')).estado, enCache);
+      const resultado = await pos.anularVenta(sku, 'Cambio de caja QA');
+      assert.equal(resultado.ok && resultado.offline, true);
+      assert.equal((await leer('ventas', sku)).estado, 'ok');
+      assert.equal((await leer('productos', sku)).existencia, 0);
+      await enableNetwork(b);
+      desconectada = false;
+      navigator.onLine = true;
+      assert.equal(await pos.esperarSubidas(), true);
+
+      if (activado) {
+        const [pendiente] = leerPendientes('b');
+        const ref = 'anular:' + pendiente.id;
+        const { procesar } = servicioVentas();
+        const entrega = new Promise((resolve, reject) => {
+          const parar = onSnapshot(doc(b, 'usuarios', 'b', 'solicitudesVenta', ref), { includeMetadataChanges: true }, s => {
+            if (s.exists() && !s.metadata.hasPendingWrites) { parar(); procesar('b', ref).then(resolve, reject); }
+          }, reject);
+          t.after(parar);
+        });
+        assert.deepEqual(await Promise.all([pos.verificarCobro(pendiente), entrega]), [confirmarServidor, confirmarServidor]);
+        assert.deepEqual(leerPendientes('b'), []);
+      }
+      const deltas = {};
+      for (const [i, id] of cajas.entries()) {
+        const movimientos = (await leer('cajas', id)).movimientos || [];
+        assert.deepEqual(movimientos.slice(0, movimientosAntes[i].length), movimientosAntes[i]);
+        deltas[id] = movimientos.slice(movimientosAntes[i].length).map(m => [m.tipo, m.forma, m.monto]);
+      }
+      const aplicado = activado || servidor === 'abierta';
+      assert.equal((await leer('ventas', sku)).estado, aplicado ? 'anulada' : 'ok');
+      assert.equal((await leer('productos', sku)).existencia, aplicado ? 1 : 0);
+      const neto = [['salida', 'efectivo-cop', 7000], ['salida', 'efectivo-usd', 1]];
+      assert.deepEqual(deltas, {
+        a: aplicado && servidor === 'abierta' ? neto : [],
+        b: aplicado && servidor === 'cerrada' ? neto : [],
+      }, 'La devolución debe cuadrar con la caja vigente en servidor');
+    });
+  }
+});

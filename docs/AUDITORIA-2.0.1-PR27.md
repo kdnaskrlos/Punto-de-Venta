@@ -71,3 +71,20 @@ El caso RED se ejecutó con la imagen de Firestore del workflow. El primer GREEN
 En esta ronda pasaron **175/175** unitarias con `npm test`, **50/50** casos de Chromium en detalle de venta, caja y gestión, y **7/7** controles de `pruebas/pwa/actualizacion.cjs`. Coincidió la huella PWA. El generador de QA produjo un artefacto local con ambos interruptores apagados usando configuración sintética. La primera corrida de actualización se detuvo después de seis controles porque el clon no tenía el objeto histórico de v2.42. La corrida completa pasó después de obtener ese objeto.
 
 **Veredicto de corte. NO CONCLUYENTE** hasta ejecutar la matriz en el entorno aislado autorizado y las instalaciones físicas. El cambio ajusta el enrutamiento del adaptador y la huella PWA. Reutiliza las reglas, el procesador y los contratos vigentes.
+
+
+## Preparación de corte y caja en caché con estado obsoleto
+
+**Alcance crítico.** La [CI 48659171017](https://github.com/kdnaskrlos/Punto-de-Venta/actions/runs/48659171017) aprobó `275d715`. El paquete, el emulador dirigido y las instrucciones se fijaron a ese código del POS. Revisión por pasadas del mismo autor. Se reutiliza la evidencia de las suites ya aprobadas.
+
+| Garantía | Resultado | Evidencia |
+| --- | --- | --- |
+| Dos variantes de QA aisladas y reversibles | PASA local | `node scripts/preparar-validacion-201.cjs DIRECTORIO_NUEVO` generó ambos interruptores en falso o verdadero, cachés distintas, tres grafos disponibles en cada sitio, 18 SKU interpretados por el importador existente y un backend con SHA-256 de paquete y reglas. La guardia bloqueó producción incluso con las variables históricas de excepción. |
+| ESC-012/049/101/103/104 · Caja vigente al procesar con ambos interruptores apagados | FALLA local | Caja cerrada en caché y abierta en servidor. El fallback del lote histórico conservó una decisión vencida y aplicó 7.000 COP y 1 USD a la alternativa. La venta y el stock sí cambiaron. En el sentido inverso se comprobó el rechazo íntegro del lote. [Causa](../js/datos/firebase.js#L735) · [Prueba dirigida](../pruebas/firebase/cobros.cjs#L1513) |
+| Los mismos cambios de estado con ambos interruptores activos | PASA local | El procesador confirmó y aplicó el neto a la caja elegible en servidor en ambos sentidos. La cola se vació tras confirmación. |
+| Conciliación de lecturas de QA | PASA local | Dos pruebas del verificador local de capturas. Detectaron devolución en caja equivocada, duplicidad, stock modificado al rechazar y proyecto de producción. [Pruebas](../pruebas/datos/reverso-qa-201.test.js) |
+| Firebase separado y PWA instaladas en Windows y Android | NO VERIFICADA | Procedimiento, artefactos sintéticos e instrucciones listos. Se requiere resolver el hallazgo y autorizar el destino y sus costos. [Validación](VALIDACION-AISLADA-2.0.1.md) · [Cloud Shell](CLOUD-SHELL-QA-2.0.1.md) |
+
+**Hallazgo alto confirmado.** Con una venta histórica pequeña y la caja original conocida pero cerrada en caché, el adaptador usa la alternativa antes de saber si la original se reabrió durante el corte. Firestore acepta la devolución porque la alternativa sigue abierta. La prueba dirigida obtuvo **3/4 casos** y conserva la aserción que falla. Su activación explícita por variable permite reproducirla sobre el SHA aprobado y validar una corrección. Las pruebas normales de CI mantienen su alcance previo.
+
+**Veredicto de corte. BLOQUEADO.** Se conserva el código aprobado para reproducir el defecto. Siguiente acción. Corregir la decisión de caja basada en una lectura obsoleta y obtener GREEN en la matriz dirigida antes de autorizar la validación física en Firebase aislado.
