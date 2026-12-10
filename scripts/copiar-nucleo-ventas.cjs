@@ -3,7 +3,7 @@ const { join } = require('node:path');
 
 const origen = join(__dirname, '../js/nucleo');
 const destino = join(__dirname, '../funciones/nucleo');
-const modulos = ['cobro', 'comisiones', 'descuento', 'dinero', 'fechas', 'formas', 'tasas', 'tramos'];
+const modulos = ['caja', 'cobro', 'comisiones', 'descuento', 'dinero', 'fechas', 'formas', 'tasas', 'tramos'];
 const comprobar = process.argv.includes('--comprobar');
 if (!comprobar) mkdirSync(destino, { recursive: true });
 for (const modulo of modulos) {

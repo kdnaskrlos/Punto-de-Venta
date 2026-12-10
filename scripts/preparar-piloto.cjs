@@ -10,7 +10,7 @@ if (!directorio || (opcion && (opcion !== '--firebase-qa' || !archivo || process
   throw new Error('Uso: node scripts/preparar-piloto.cjs DIRECTORIO_NUEVO [--firebase-qa CONFIG_PUBLICA.json]');
 }
 const salida = path.resolve(directorio);
-let configQA = null;
+let configQA = null, opcionesCandidata;
 if (archivo) {
   const campos = ['projectId', 'authDomain', 'apiKey', 'appId'];
   const config = JSON.parse(readFileSync(archivo, 'utf8'));
@@ -22,6 +22,7 @@ if (archivo) {
     || config.authDomain !== config.projectId + '.firebaseapp.com') {
     throw new Error('BLOQUEADO: configuración pública inválida o proyecto Firebase existente sin autorización explícita');
   }
+  opcionesCandidata = { ventasAtomicas: config.ventasAtomicas !== false, apartadosAtomicos: config.apartadosAtomicos === true };
   const opcionales = ['storageBucket', 'messagingSenderId', 'measurementId'];
   configQA = Object.fromEntries([...campos, ...opcionales]
     .filter(k => typeof config[k] === 'string' && config[k].trim())
@@ -37,7 +38,7 @@ function fuente(revision, nombre) {
   execFileSync('tar', ['-x', '-C', dir], {
     input: execFileSync('git', ['archive', revision], { cwd: raiz, maxBuffer: 16 * 1024 * 1024 }),
   });
-  const config = configQA && { ...configQA, ...(nombre === 'candidata' ? { ventasAtomicas: true } : {}) };
+  const config = configQA && { ...configQA, ...(nombre === 'candidata' ? opcionesCandidata : {}) };
   writeFileSync(path.join(dir, 'config.js'), 'export const firebaseConfig = ' + JSON.stringify(config) + ';\n');
   return dir;
 }

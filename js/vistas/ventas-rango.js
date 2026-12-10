@@ -1,6 +1,7 @@
 // Ventas de un rango con su costo congelado (§15) y lista de ventas con "Anular" para gestión.
 import { h, icono, abrirVentana, toast, pedirMotivo, unaVez } from '../ui.js';
 import { conCaja } from './caja.js';
+import { LOCAL_PENDIENTE, RECHAZADA_CONFLICTO } from '../datos/pendientes.js';
 import { costoVenta } from '../nucleo/costos.js';
 import { fmtCop, fmtMonto } from '../nucleo/dinero.js';
 import { NOMBRE_MONEDA } from '../nucleo/formas.js';
@@ -113,25 +114,29 @@ function mostrarDevolucion(v, cobro, cajas, destino) {
 function abrirDetalle(ctx, v) {
   const anulada = v.estado === 'anulada';
   const cobro = datosCobro(v);
-  const devolucion = anulada ? h('div', { class: 'det-grupo' }) : null;
+  const devolucion = anulada && !v.pendienteLocal ? h('div', { class: 'det-grupo' }) : null;
   const filas = (v.lineas || []).map(l => h('div', { class: 'det-fila' }, h('span', {}, h('b', {}, `${l.cantidad}× `), `${l.nombre}${l.talla ? ' · Talla ' + l.talla : ''}`), h('span', { class: 'num' }, fmtCop(l.subtotal ?? l.precioUnit * l.cantidad))));
   const anular = ctx.puedeVer('anularVenta') && !anulada ? h('button', { class: 'btn danger', id: 'det-anular', onclick: e => unaVez(e.currentTarget, async () => {
     const motivo = await pedirMotivo({ titulo: `Anular ${v.numero || 'venta'}`, boton: 'Anular venta', peligro: true });
     if (!motivo) return;
     const r = await conCaja(ctx, () => ctx.almacen.anularVenta(v.id, motivo));
-    toast(r.ok ? 'Venta anulada' : r.error === 'sin-caja' ? 'Abre tu caja para registrar la devolución' : 'No se pudo anular', { malo: !r.ok });
+    const mensaje = !r.ok
+      ? (r.estadoSync === RECHAZADA_CONFLICTO ? 'Anulación en conflicto. Avisa a gestión.'
+        : r.error === 'sin-caja' ? 'Abre tu caja para registrar la devolución' : 'No se pudo anular')
+      : (r.estadoSync === LOCAL_PENDIENTE || r.offline ? 'Anulación pendiente de sincronización' : 'Venta anulada');
+    toast(mensaje, { malo: !r.ok });
     if (r.ok) vent.cerrar();
   })() }, icono('borrar'), 'Anular venta') : null;
   const vent = abrirVentana({ titulo: v.numero || 'Venta', contenido: h('div', { class: 'pila detalle-venta' },
     h('div', { class: 'det-cab' }, h('div', {}, h('b', {}, v.cliente?.nombre || 'Sin cliente'), h('span', { class: 'nota' }, `${fechaHora(v.fecha)}, por @${v.usuario}`)),
-      anulada ? h('span', { class: 'est r' }, 'Anulada') : null),
+      v.pendienteLocal ? h('span', { class: 'est y' }, 'Por sincronizar') : anulada ? h('span', { class: 'est r' }, 'Anulada') : null),
     anulada && v.anulacion?.motivo ? h('div', { class: 'aviso' }, icono('alerta'), `Motivo: ${v.anulacion.motivo}`) : null,
     h('div', { class: 'det-grupo' }, ...filas),
     v.descuento?.monto ? h('div', { class: 'det-fila' }, h('span', {}, 'Descuento'), h('span', { class: 'num' }, `−${fmtCop(v.descuento.monto)}`)) : null,
     h('div', { class: 'det-fila det-total' }, h('span', {}, 'Total de la venta'), h('b', { class: 'num' }, montoConMoneda(v.total, 'COP'))),
     ...detalleCobro(v, cobro), devolucion),
     acciones: anular ? h('div', { class: 'acciones' }, anular) : null });
-  if (anulada) {
+  if (devolucion) {
     mostrarDevolucion(v, cobro, [], devolucion);
     if (v.numero && v.anulacion?.fecha && ctx.almacen?.escuchar) {
       vent.alCerrar = ctx.almacen.escuchar('cajas', cajas => mostrarDevolucion(v, cobro, cajas, devolucion));
@@ -143,10 +148,10 @@ function abrirDetalle(ctx, v) {
 export function listaVentas(ctx, ventas, limite = 40) {
   const orden = [...ventas].sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, limite);
   if (!orden.length) return h('p', { class: 'nota' }, 'Sin ventas en este período.');
-  return h('div', { class: 'lista-ventas' }, ...orden.map(v => h('button', { type: 'button', class: 'venta-hoy' + (v.estado === 'anulada' ? ' anulada' : ''), onclick: () => abrirDetalle(ctx, v) },
+  return h('div', { class: 'lista-ventas' }, ...orden.map(v => h('button', { type: 'button', class: 'venta-hoy' + (v.estado === 'anulada' && !v.pendienteLocal ? ' anulada' : ''), onclick: () => abrirDetalle(ctx, v) },
     h('div', { class: 'vh-info' }, h('b', {}, v.cliente?.nombre || 'Sin cliente'),
       h('div', { class: 'vh-meta' }, h('span', { class: 'num' }, hora(v.fecha)), h('span', { class: 'vh-quien' }, `@${v.usuario}`),
-        v.estado === 'anulada' ? h('span', { class: 'est r' }, 'Anulada') : v.offline ? h('span', { class: 'est y' }, 'Sin conexión') : null)),
+        v.pendienteLocal ? h('span', { class: 'est y' }, 'Por sincronizar') : v.estado === 'anulada' ? h('span', { class: 'est r' }, 'Anulada') : v.offline ? h('span', { class: 'est y' }, 'Sin conexión') : null)),
     h('div', { class: 'vh-der' }, h('b', { class: 'num' }, fmtCop(v.total)), h('span', { class: 'nota num' }, v.numero || '')),
     h('span', { class: 'vh-flecha' }, icono('der')))));
 }

@@ -164,6 +164,17 @@ casos('inventario', [
     await p.waitForSelector('.mov');
     a.ok((await texto(p, '.capa:last-of-type')).includes('Llegó del taller'));
   }],
+  ['ESC-103: un ajuste local queda pendiente de sincronización', async (env, a) => {
+    const p = await env.pagina({ usuario: 'admin', ruta: '/inventario' });
+    await abrirSku(p, 'J-M');
+    await p.evaluate(() => { window.__pos.ctx.almacen.ajustarExistencia = async () => ({ ok: true, offline: true }); });
+    await p.click('#det-ajustar');
+    await p.fill('#ajuste-cantidad', '3');
+    await p.click('#ajuste-final');
+    const aviso = p.locator('.toast').last();
+    await aviso.waitFor();
+    a.strictEqual(await aviso.innerText(), 'Ajuste pendiente de sincronización');
+  }],
   ['Admin: oferta del 10% cambia el precio en Vender', async (env, a) => {
     const p = await env.pagina({ usuario: 'admin', caja: true, ruta: '/inventario' });
     await abrirPrenda(p, 'J-M');

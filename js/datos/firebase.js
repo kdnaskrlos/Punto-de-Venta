@@ -11,10 +11,12 @@ import { nuevoId } from './contrato.js';
 import { subirFotoGitHub, CLAVE_TOKEN } from './github-fotos.js';
 import { describir, diferencias } from './eventos.js';
 import { claveOperacion, guardarCobro, leerCobro, leerPendientes, resolverCobro,
-  LOCAL_PENDIENTE, CONFIRMADA_SERVIDOR, RECHAZADA_CONFLICTO, VENTA_PROCESADA } from './pendientes.js';
+  LOCAL_PENDIENTE, CONFIRMADA_SERVIDOR, RECHAZADA_CONFLICTO, APARTADO_PROCESADO, cobroProcesado, transporteCobro, proyectarApartados } from './pendientes.js';
 import { dispositivo } from './dispositivo.js';
 import { APP_VERSION } from '../version.js';
 
+// Reserva margen para el perfil y la transición dentro de los 20 accesos por lote.
+const MAX_SKUS_REVERSO_DIRECTO = 10;
 const ahora = () => new Date().toISOString();
 const NO = (error, extra = {}) => ({ ok: false, error, ...extra });
 const SI = (extra = {}) => ({ ok: true, ...extra });
@@ -67,12 +69,12 @@ async function idImportacion(uid, filas) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export function crearFirebase(config, { ventasAtomicas = false } = {}) {
+export function crearFirebase(config, { ventasAtomicas = false, apartadosAtomicos = false } = {}) {
   const app = initializeApp(config);
   const auth = getAuth(app);
   const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
   let sesion = null, miCaja = null, pendientes = 0, pendientesVentas = 0, errorSync = null;
-  const enCurso = new Set(), cobrosEnCurso = new Map(), enviosVentas = new Map();
+  const enCurso = new Set(), cobrosEnCurso = new Map(), enviosProcesados = new Map(), oyentesApartados = new Set();
   // La caja abierta se conoce con el primer dato de su escucha; vender espera ese momento (máx. 4 s).
   let cajaConocida = Promise.resolve(), avisarCajaConocida = () => {};
   const esperarCaja = () => Promise.race([cajaConocida, new Promise(r => setTimeout(r, 4000))]);
@@ -103,7 +105,7 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
   const exigir = accion => (!sesion ? 'sesion' : !puede(sesion.rol, accion) ? 'permiso' : null);
   const ref = (n, id) => doc(db, n, id);
   const nombreDeSku = sku => sku; // el nombre legible se arma en la pantalla de Actividad
-  const porSku = lineas => { const m = {}; for (const l of lineas) m[l.sku] = (m[l.sku] || 0) + l.cantidad; return m; };
+  const porSku = lineas => { const m = Object.create(null); for (const l of lineas) m[l.sku] = (m[l.sku] || 0) + l.cantidad; return m; };
   const movimiento = (sku, cantidad, motivo, refId, nota) => {
     const id = nuevoId();
     return [ref('movimientos', id), { id, sku, cantidad, motivo, ref: refId || null, nota: nota || '', usuario: sesion.usuario, fecha: ahora() }];
@@ -199,6 +201,7 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
   const resultadoMarca = snap => snap.data()?.estadoSync === RECHAZADA_CONFLICTO ? rechazado('conflicto')
     : snap.metadata.hasPendingWrites ? pendienteLocal() : confirmado();
   const listo = resultado => ({ resultado, entrada: Promise.resolve() });
+  const avisarApartados = () => { for (const cb of oyentesApartados) cb(); };
   const avisarCobros = () => globalThis.dispatchEvent?.(new Event('pos:cobros-sync'));
 
   // Un solo lote por cobro. Firestore lo conserva y lo envía en orden en este dispositivo.
@@ -305,7 +308,9 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
     const docu = await comprobar(ref(apartado ? 'apartados' : 'ventas', p.apartadoId && p.que === 'abono' ? p.apartadoId : p.id));
     if (!docu) return null;
     if (p.que === 'abono') {
-      return docu.abonos?.some(a => a.id === p.id && a.usuario === actor.usuario) ? CONFIRMADA_SERVIDOR : null;
+      const ids = Array.isArray(p.datos?.pagos) ? p.datos.pagos.map((_, i) => p.id + '-' + i) : [p.id];
+      return ids.length && ids.every(id => docu.abonos?.some(a => a.id === id && a.usuario === actor.usuario))
+        ? CONFIRMADA_SERVIDOR : null;
     }
     return docu.uid === actor.uid && (p.que !== 'completar' || docu.desdeApartado === p.apartadoId) ? CONFIRMADA_SERVIDOR : null;
   }
@@ -319,11 +324,11 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
     return [];
   }
 
-  const mismaCuentaVenta = (p, actor) => actor && sesion?.uid === actor.uid
+  const mismaCuentaCobro = (p, actor) => actor && sesion?.uid === actor.uid
     && p.uid === actor.uid && p.proyecto === config.projectId;
   const solicitudVenta = (uid, id) => doc(db, 'usuarios', uid, 'solicitudesVenta', id);
 
-  async function esperarMarcaVenta(marca) {
+  async function esperarMarcaCobro(marca) {
     let quitar = () => {};
     try {
       const estado = await conTope(new Promise((resolve, reject) => {
@@ -335,29 +340,31 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
     } finally { quitar(); }
   }
 
-  // Solo se entrega la primera venta pendiente de esta cuenta en el mismo almacenamiento.
+  // Cada protocolo conserva su orden sin bloquear los demás si falta su procesador.
   // Un envío sin respuesta se reintenta con el comprobante y el ID originales.
-  function sincronizarVenta(p, actor = sesion) {
-    if (!mismaCuentaVenta(p, actor) || !navigator.onLine) return Promise.resolve(null);
-    const clave = actor.uid + ':' + p.id;
-    if (enviosVentas.has(clave)) return enviosVentas.get(clave);
+  function sincronizarCobroProcesado(p, actor = sesion) {
+    if (!mismaCuentaCobro(p, actor) || !navigator.onLine) return Promise.resolve(null);
+    const clave = actor.uid + ':' + claveOperacion(p);
+    if (enviosProcesados.has(clave)) return enviosProcesados.get(clave);
     const enviar = async () => {
       const marca = marcaCobro(actor.uid, p);
       const anterior = await conTope(getDocFromServer(marca), 2500);
-      if (anterior === demora || !mismaCuentaVenta(p, actor)) return null;
+      if (anterior === demora || !mismaCuentaCobro(p, actor)) return null;
       if (anterior.exists() && !anterior.metadata.hasPendingWrites) return anterior.data().estadoSync;
-      const primera = leerPendientes(actor.usuario).find(q => q.transporte === VENTA_PROCESADA
-        && q.estadoSync === LOCAL_PENDIENTE && mismaCuentaVenta(q, actor));
-      if (primera?.id !== p.id) return null;
-      if (await conTope(waitForPendingWrites(db), 3500) === demora || !mismaCuentaVenta(p, actor)) return null;
+      const primera = leerPendientes(actor.usuario).find(q => q.transporte === p.transporte
+        && q.estadoSync === LOCAL_PENDIENTE && mismaCuentaCobro(q, actor));
+      if (!primera || claveOperacion(primera) !== claveOperacion(p)) return null;
+      if (await conTope(waitForPendingWrites(db), 3500) === demora || !mismaCuentaCobro(p, actor)) return null;
 
-      const solicitud = solicitudVenta(actor.uid, p.id);
+      const paraVenta = p.que === 'venta';
+      const solicitud = solicitudVenta(actor.uid, paraVenta ? p.id : claveOperacion(p));
       const existente = await conTope(getDocFromServer(solicitud), 2500);
-      if (existente === demora || !mismaCuentaVenta(p, actor)) return null;
+      if (existente === demora || !mismaCuentaCobro(p, actor)) return null;
       if (!existente.exists()) {
         try {
           const subida = await conTope(setDoc(solicitud, limpiarIndefinidos({
-            venta: p.datos, orden: p.orden, dispositivo: p.dispositivo, version: p.version, recibida: serverTimestamp(),
+            ...(paraVenta ? { venta: p.datos } : { cobro: { que: p.que, refId: p.id, apartadoId: p.apartadoId, datos: p.datos } }),
+            orden: p.orden, dispositivo: p.dispositivo, version: p.version, recibida: serverTimestamp(),
           })), 3500);
           if (subida === demora) return null;
         } catch (e) {
@@ -366,11 +373,12 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
           if (registrada === demora || !registrada.exists()) throw e;
         }
       }
-      return mismaCuentaVenta(p, actor) ? esperarMarcaVenta(marca) : null;
+      return mismaCuentaCobro(p, actor) ? esperarMarcaCobro(marca) : null;
     };
     const resultado = enviar().then(estado => {
       if (estado === CONFIRMADA_SERVIDOR || estado === RECHAZADA_CONFLICTO) {
         resolverCobro(actor.usuario, p, estado);
+        if (p.transporte === APARTADO_PROCESADO) avisarApartados();
         errorSync = null;
         return estado;
       }
@@ -379,29 +387,35 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
       errorSync = e.code || 'error';
       return null;
     }).finally(() => {
-      enviosVentas.delete(clave);
+      enviosProcesados.delete(clave);
       avisarSync();
     });
-    enviosVentas.set(clave, resultado);
+    enviosProcesados.set(clave, resultado);
     return resultado;
   }
 
-  async function solicitarVenta(venta, cajaId, actor) {
-    const operacion = { que: 'venta', id: venta.id };
+  const reversoEnCola = (que, id, actor) => leerPendientes(actor.usuario).find(p => p.que === que
+    && p.datos?.objetivoId === id && p.estadoSync === LOCAL_PENDIENTE && mismaCuentaCobro(p, actor));
+
+  async function solicitarCobroProcesado(operacion, comprobante, cajaId, actor) {
+    const transporte = transporteCobro(operacion.que);
     try {
       const previa = await getDocFromCache(marcaCobro(actor.uid, operacion));
       if (previa.exists()) return resultadoMarca(previa);
     } catch { /* una ausencia local no decide el estado de la venta */ }
     const registrar = () => {
       if (sesion?.uid !== actor.uid) return null;
-      const anterior = leerCobro(actor.usuario, operacion);
+      const anterior = comprobante.objetivoId
+        ? reversoEnCola(operacion.que, comprobante.objetivoId, actor)
+        : leerCobro(actor.usuario, { ...operacion, transporte });
       if (anterior) return anterior;
-      const datos = limpiarIndefinidos({ ...venta, cajaId, offline: !navigator.onLine, creada: ahora() });
-      // Presupuesto del protocolo de ventas. La comprobación se repite en el servidor.
-      if (new Set(datos.lineas.map(l => l.sku)).size > 248 || new TextEncoder().encode(JSON.stringify(datos)).length > 512 * 1024) {
+      const datos = limpiarIndefinidos({ ...comprobante, cajaId, offline: !navigator.onLine, creada: ahora() });
+      if (datos.objetivoId && new TextEncoder().encode(datos.motivo).length > 2000) return NO('datos');
+      // Presupuesto del protocolo. La comprobación se repite en el servidor.
+      if (new Set(datos.lineas?.map(l => l.sku)).size > 248 || new TextEncoder().encode(JSON.stringify(datos)).length > 512 * 1024) {
         return NO('limite-venta');
       }
-      return guardarCobro(actor.usuario, { ...operacion, transporte: VENTA_PROCESADA, uid: actor.uid,
+      return guardarCobro(actor.usuario, { ...operacion, transporte, uid: actor.uid,
         proyecto: config.projectId, dispositivo: dispositivo().id, version: APP_VERSION,
         datos });
     };
@@ -413,15 +427,28 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
     if (p.error) return p;
     if (p.estadoSync === RECHAZADA_CONFLICTO) return rechazado('conflicto');
     avisarSync();
-    if (p.transporte !== VENTA_PROCESADA) return pendienteLocal();
-    if (!mismaCuentaVenta(p, actor)) return NO('sesion');
-    const envio = sincronizarVenta(p, actor);
+    if (!cobroProcesado(p)) return pendienteLocal();
+    if (p.transporte === APARTADO_PROCESADO) avisarApartados();
+    if (!mismaCuentaCobro(p, actor)) return NO('sesion');
+    const envio = sincronizarCobroProcesado(p, actor);
     envio.then(r => { if (r) avisarCobros(); });
     const estado = await conTope(envio, 4000);
     if (estado === CONFIRMADA_SERVIDOR) return confirmado();
     if (estado === RECHAZADA_CONFLICTO) return rechazado('conflicto');
     if (estado === null && navigator.onLine) avisarCobros();
     return pendienteLocal();
+  }
+
+  function leerApartadoProcesado(operacion, actor) {
+    const previo = leerCobro(actor.usuario, { ...operacion, transporte: APARTADO_PROCESADO });
+    return previo?.transporte === APARTADO_PROCESADO && previo.apartadoId === operacion.apartadoId
+      && mismaCuentaCobro(previo, actor) ? previo : null;
+  }
+
+  async function consultarApartado(id) {
+    const apartado = ref('apartados', id);
+    const cache = await getDocFromCache(apartado).catch(() => null);
+    return cache?.exists() ? cache : conTope(getDoc(apartado), 4000).catch(() => null);
   }
 
   function guardarConExistencia({ que, col, docu, lineas, motivo, ev }) {
@@ -590,8 +617,28 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
       else if (!conds.length && ['ventas', 'movimientos', 'autorizaciones', 'eventos'].includes(nombre) && obj?.desde) conds.push(where('fecha', '>=', obj.desde));
       if (conds.length) q = query(q, ...conds);
       if (nombre === 'usuarios' && sesion.rol !== 'admin') q = query(q, where('activo', '==', true));
-      return onSnapshot(q, s => cb(s.docs.map(d => ({ id: d.id, ...d.data() })).filter(d => cumpleFiltro(d, filtro))),
-        e => { console.warn('escuchar', nombre, e); cb([]); });
+      const actor = sesion;
+      const proyeccion = nombre === 'apartados' && obj?.pendientesLocales;
+      let documentos = [];
+      const publicar = () => {
+        if (sesion?.uid !== actor.uid) return;
+        const lista = proyeccion ? proyectarApartados(documentos,
+          leerPendientes(actor.usuario).filter(p => mismaCuentaCobro(p, actor)), actor.usuario) : documentos;
+        cb(lista.filter(d => cumpleFiltro(d, filtro)));
+      };
+      const estadoReverso = nombre === 'ventas' ? 'anulada' : nombre === 'apartados' ? 'cancelado' : null;
+      const quitar = onSnapshot(q, { includeMetadataChanges: !!estadoReverso }, s => {
+        documentos = s.docs.map(d => {
+          const datos = d.data();
+          const pendiente = estadoReverso && datos.estado === estadoReverso && d.metadata.hasPendingWrites;
+          return { id: d.id, ...datos, ...(pendiente ? { pendienteLocal: true } : {}) };
+        });
+        publicar();
+      }, e => { console.warn('escuchar', nombre, e); documentos = []; publicar(); });
+      if (!proyeccion) return quitar;
+      oyentesApartados.add(publicar);
+      addEventListener('storage', publicar);
+      return () => { quitar(); oyentesApartados.delete(publicar); removeEventListener('storage', publicar); };
     },
     async obtener(nombre, id) {
       try { const s = await getDoc(ref(nombre, id)); return s.exists() ? { id: s.id, ...s.data() } : null; } catch { return null; }
@@ -613,7 +660,7 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
         const s = await getDocFromCache(marca);
         if (s.exists()) return resultadoMarca(s).estadoSync;
       } catch { /* puede haberse confirmado mientras la PWA estaba cerrada */ }
-      if (que === 'venta' && navigator.onLine) {
+      if (navigator.onLine) {
         try {
           const s = await conTope(getDocFromServer(marca), 2000);
           if (s !== demora && sesion?.uid === actor.uid && s.exists()) return resultadoMarca(s).estadoSync;
@@ -623,7 +670,7 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
     },
     notificarCobros: avisarSync,
     verificarCobro(p) {
-      return p.transporte === VENTA_PROCESADA ? sincronizarVenta(p) : comprobarCobro(p, sesion);
+      return cobroProcesado(p) ? sincronizarCobroProcesado(p) : comprobarCobro(p, sesion);
     },
     async esperarSubidas(topeMs = 15000) {
       return await conTope(waitForPendingWrites(db), topeMs) !== demora;
@@ -658,23 +705,44 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
       await esperarCaja();
       if (sesion?.uid !== uid) return NO('sesion');
       if (!miCaja) return NO('sin-caja');
-      if (ventasAtomicas) return solicitarVenta(venta, miCaja.id, sesion);
+      if (ventasAtomicas) return solicitarCobroProcesado({ que: 'venta', id: venta.id }, venta, miCaja.id, sesion);
       const docu = { ...venta, numero: null, offline: !navigator.onLine, uid: sesion.uid, usuario: sesion.usuario, cajaId: miCaja.id, estado: 'ok', creada: ahora() };
       return guardarConExistencia({ que: 'venta', col: 'ventas', docu, lineas: venta.lineas, motivo: 'venta', ev: describir('guardarVenta', [venta]) });
     },
     async anularVenta(id, motivo) {
       const e = exigir('anularVenta'); if (e) return NO(e);
       if (!String(motivo || '').trim()) return NO('datos');
+      const actor = sesion;
+      const previo = reversoEnCola('anular', id, actor);
+      if (previo) return solicitarCobroProcesado({ que: previo.que, id: previo.id, apartadoId: previo.apartadoId },
+        previo.datos, previo.datos.cajaId, actor);
+      const venta = await api.obtener('ventas', id);
+      if (sesion?.uid !== actor.uid) return NO('sesion');
+      if (!venta) return NO('no-existe');
+      if (venta.estado === 'anulada') return NO('ya-anulada');
+      const procesar = async () => {
+        await esperarCaja();
+        if (sesion?.uid !== actor.uid) return NO('sesion');
+        const refId = nuevoId();
+        return solicitarCobroProcesado({ que: 'anular', id: refId, apartadoId: null },
+          { id: refId, objetivoId: id, fecha: ahora(), motivo }, miCaja?.id ?? null, actor);
+      };
+      if (ventasAtomicas || venta.reversoProcesado || Object.keys(porSku(venta.lineas)).length > MAX_SKUS_REVERSO_DIRECTO) {
+        return procesar();
+      }
+      const original = venta.cajaId ? await api.obtener('cajas', venta.cajaId) : null;
+      if (sesion?.uid !== actor.uid) return NO('sesion');
+      // Sin lectura de la caja original, el procesador decide con el estado del servidor.
+      if (venta.cajaId && !original) return procesar();
       const clave = 'anular:' + id;
       if (enCurso.has(clave)) return NO('ya-anulada');
       enCurso.add(clave);
       const fallo = err => { enCurso.delete(clave); return NO(err); };
-      const v = await api.obtener('ventas', id); if (!v) return fallo('no-existe');
-      if (v.estado === 'anulada') return fallo('ya-anulada');
-      const original = v.cajaId ? await api.obtener('cajas', v.cajaId) : null;
+      const v = venta;
       const caja = original?.estado === 'abierta' ? original : miCaja;
       if (!caja) return fallo('sin-caja');
       const apartado = v.desdeApartado ? await api.obtener('apartados', v.desdeApartado) : null;
+      if (sesion?.uid !== actor.uid) return fallo('sesion');
       if (v.desdeApartado && (!apartado || apartado.ventaId !== id)) return fallo('apartado');
       const movs = devolucionNeta(v, apartado).map(([forma, monto]) => ({
         tipo: monto > 0 ? 'salida' : 'entrada', forma, monto: Math.abs(monto),
@@ -695,6 +763,11 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
       await esperarCaja();
       if (sesion?.uid !== uid) return NO('sesion');
       if (!miCaja) return NO('sin-caja');
+      if (apartadosAtomicos) {
+        const { abonos, ...datos } = ap;
+        return solicitarCobroProcesado({ que: 'apartado', id: ap.id, apartadoId: ap.id },
+          { ...datos, pagos: abonos || [] }, miCaja.id, sesion);
+      }
       const abonos = (ap.abonos || []).map(a => ({ ...a, cajaId: miCaja.id, usuario: sesion.usuario, fecha: ap.fecha }));
       const abonado = abonos.reduce((s, a) => s + (a.equivalenteCop || 0), 0);
       const docu = { ...ap, abonos, saldo: Math.max(0, ap.total - abonado), uid, usuario: sesion.usuario, estado: 'pendiente', creada: ahora() };
@@ -702,38 +775,69 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
     },
     async abonarApartado(id, pago) {
       const e = exigir('vender'); if (e) return NO(e);
-      const uid = sesion.uid;
+      const actor = sesion;
+      const operacion = { que: 'abono', id: pago.id, apartadoId: id };
+      const previo = pago.id && leerApartadoProcesado(operacion, actor);
+      if (previo) return solicitarCobroProcesado(operacion, previo.datos, previo.datos.cajaId, actor);
+      const uid = actor.uid;
       await esperarCaja();
       if (sesion?.uid !== uid) return NO('sesion');
       if (!miCaja) return NO('sin-caja');
-      const snap = await getDocFromCache(ref('apartados', id)).catch(() => null);
-      const consulta = snap?.exists() ? snap : await conTope(getDoc(ref('apartados', id)), 4000).catch(() => null);
+      const compuesto = Array.isArray(pago.pagos);
+      if (compuesto && (!pago.id || !pago.pagos.length)) return NO('datos');
+      if (apartadosAtomicos && compuesto) {
+        return solicitarCobroProcesado(operacion, pago, miCaja.id, actor);
+      }
+      const consulta = await consultarApartado(id);
       if (sesion?.uid !== uid) return NO('sesion');
       if (!consulta || consulta === demora) return NO('red');
       const ap = consulta.data();
       if (!ap) return NO('no-existe');
-      const abono = { ...pago, id: pago.id || nuevoId(), cajaId: miCaja.id, usuario: sesion.usuario, fecha: pago.fecha || ahora() };
-      const p = { que: 'abono', id: abono.id, apartadoId: id, datos: { ...abono, cliente: ap.cliente } };
-      if (ap.abonos?.some(a => a.id === abono.id) && !consulta.metadata.hasPendingWrites && !leerCobro(sesion.usuario, p)) return confirmado();
+      if (!miCaja) return NO('sin-caja');
+      const refId = pago.id || nuevoId();
+      if (ap.procesado) {
+        const comprobante = compuesto ? pago : { id: refId, fecha: pago.fecha || ahora(), pagos: [pago], tasas: pago.tasas || {} };
+        return solicitarCobroProcesado({ ...operacion, id: refId }, comprobante, miCaja.id, actor);
+      }
+      const datos = { cajaId: miCaja.id, usuario: sesion.usuario, fecha: pago.fecha || ahora() };
+      const abonos = compuesto
+        ? pago.pagos.map((medio, i) => limpiarIndefinidos({ ...medio, ...datos, id: refId + '-' + i, tasas: pago.tasas }))
+        : [{ ...pago, ...datos, id: refId }];
+      const nuevos = abonos.filter(abono => !ap.abonos?.some(a => a.id === abono.id));
+      const p = { que: 'abono', id: refId, apartadoId: id,
+        datos: { ...(compuesto ? { ...pago, ...datos } : abonos[0]), cliente: ap.cliente } };
+      if (!nuevos.length && !consulta.metadata.hasPendingWrites && !leerCobro(sesion.usuario, p)) return confirmado();
       return enviarCobro(p, b => {
         if (ap.estado !== 'pendiente') return NO('estado');
-        if ((pago.equivalenteCop || 0) > ap.saldo + 50) return NO('excede');
-        b.update(ref('apartados', id), { abonos: arrayUnion(abono), saldo: increment(-(pago.equivalenteCop || 0)), ultimoAbono: claveOperacion(p) });
+        const suma = nuevos.reduce((s, a) => s + (a.equivalenteCop || 0), 0);
+        if (suma > ap.saldo + 50) return NO('excede');
+        if (!nuevos.length) return pendienteLocal();
+        b.update(ref('apartados', id), { abonos: arrayUnion(...nuevos), saldo: increment(-suma), ultimoAbono: claveOperacion(p) });
         anotar(b, 'abonarApartado', [id, pago], { ap });
       });
     },
     async completarApartado(id, venta) {
       const e = exigir('vender'); if (e) return NO(e);
-      const uid = sesion.uid;
+      const actor = sesion, uid = actor.uid;
+      const operacion = { que: 'completar', id: venta.id, apartadoId: id };
+      const previo = leerApartadoProcesado(operacion, actor);
+      if (previo) return solicitarCobroProcesado(operacion, previo.datos, previo.datos.cajaId, actor);
+      const procesar = () => {
+        const { id: refId, fecha, total, abonosPrevios, pagos, vuelto, tasas } = venta;
+        return solicitarCobroProcesado(operacion,
+          { id: refId, fecha, total, abonosPrevios, pagos, vuelto, tasas }, miCaja.id, actor);
+      };
       await esperarCaja();
       if (sesion?.uid !== uid) return NO('sesion');
       if (!miCaja) return NO('sin-caja');
-      const snap = await getDocFromCache(ref('apartados', id)).catch(() => null);
-      const consulta = snap?.exists() ? snap : await conTope(getDoc(ref('apartados', id)), 4000).catch(() => null);
+      if (apartadosAtomicos) return procesar();
+      const consulta = await consultarApartado(id);
       if (sesion?.uid !== uid) return NO('sesion');
       if (!consulta || consulta === demora) return NO('red');
       const ap = consulta.data();
       if (!ap) return NO('no-existe');
+      if (!miCaja) return NO('sin-caja');
+      if (ap.procesado) return procesar();
       const docu = { ...venta, desdeApartado: id, uid, usuario: sesion.usuario, cajaId: miCaja.id, numero: null,
         offline: !navigator.onLine, estado: 'ok', creada: ahora() };
       const p = { que: 'completar', id: venta.id, apartadoId: id, datos: docu };
@@ -748,8 +852,20 @@ export function crearFirebase(config, { ventasAtomicas = false } = {}) {
     },
     async cancelarApartado(id, motivo) {
       const e = exigir('cancelarApartado'); if (e) return NO(e);
-      const ap = await api.obtener('apartados', id); if (!ap) return NO('no-existe');
+      if (!String(motivo || '').trim()) return NO('datos');
+      const actor = sesion;
+      const previo = reversoEnCola('cancelar', id, actor);
+      if (previo) return solicitarCobroProcesado({ que: previo.que, id: previo.id, apartadoId: previo.apartadoId },
+        previo.datos, previo.datos.cajaId, actor);
+      const ap = await api.obtener('apartados', id);
+      if (sesion?.uid !== actor.uid) return NO('sesion');
+      if (!ap) return NO('no-existe');
       if (ap.estado !== 'pendiente') return NO('estado');
+      if (apartadosAtomicos || ap.procesado || Object.keys(porSku(ap.lineas)).length > MAX_SKUS_REVERSO_DIRECTO) {
+        const refId = nuevoId();
+        return solicitarCobroProcesado({ que: 'cancelar', id: refId, apartadoId: id },
+          { id: refId, objetivoId: id, fecha: ahora(), motivo }, null, actor);
+      }
       const b = writeBatch(db);
       for (const [sku, n] of Object.entries(porSku(ap.lineas))) mover(b, sku, n, 'cancelación', id, motivo);
       b.update(ref('apartados', id), { estado: 'cancelado', cancelacion: { por: sesion.usuario, motivo, fecha: ahora() } });

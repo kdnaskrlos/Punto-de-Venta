@@ -74,11 +74,45 @@ casos('gestion', [
     await p.click('#det-anular');
     await p.fill('#motivo', 'Cliente devolvió');
     await p.click('#motivo-final');
+    await p.getByRole('status').filter({ hasText: 'Venta anulada' }).waitFor();
     await p.waitForFunction(() => window.__pos.ctx.productos['J-M'].existencia === 5);
     await p.evaluate(() => { location.hash = '/comisiones'; });
     await p.waitForSelector('#com-pendiente');
     a.ok((await texto(p, '.resumen-com')).includes('Sin comisiones en el período'));
   }],
+  ...[
+    ['encolada', { ok: true, offline: true, estadoSync: 'local_pendiente' }, 'Anulación pendiente de sincronización'],
+    ['histórica sin respuesta', { ok: true, offline: true }, 'Anulación pendiente de sincronización'],
+    ['rechazada', { ok: false, error: 'conflicto', estadoSync: 'rechazada_conflicto' }, 'Anulación en conflicto. Avisa a gestión.'],
+  ].map(([estado, resultado, mensaje]) => ['ESC-103: anulación ' + estado, async (env, a) => {
+    const p = await env.pagina({ usuario: 'admin', caja: true });
+    await vender(p);
+    await p.evaluate(r => { window.__pos.ctx.almacen.anularVenta = async () => r; }, resultado);
+    await p.click('.venta-hoy');
+    await p.click('#det-anular');
+    await p.fill('#motivo', 'Control');
+    await p.click('#motivo-final');
+    const aviso = p.locator('.toast').last();
+    await aviso.waitFor();
+    a.strictEqual(await aviso.innerText(), mensaje);
+    a.strictEqual(await aviso.evaluate(el => el.classList.contains('malo')), !resultado.ok);
+  }]),
+  ...[
+    ['Aprobar', { ok: true, offline: true }, 'Respuesta pendiente de sincronización'],
+    ['Rechazar', { ok: false, error: 'permiso' }, 'No se pudo responder la autorización'],
+  ].map(([accion, resultado, mensaje]) => ['ESC-013/103: autorización ' + accion, async (env, a) => {
+    const p = await env.pagina({ usuario: 'admin' });
+    await p.evaluate(async r => {
+      const al = window.__pos.ctx.almacen;
+      await al.solicitarAutorizacion({ pct: 10, tipo: 'pct', valor: 10, subtotal: 100000 });
+      al.responderAutorizacion = async () => r;
+    }, resultado);
+    await p.locator('.autorizacion').getByRole('button', { name: accion }).click();
+    const aviso = p.locator('.toast').last();
+    await aviso.waitFor();
+    a.strictEqual(await aviso.innerText(), mensaje);
+    a.strictEqual(await aviso.evaluate(el => el.classList.contains('malo')), !resultado.ok);
+  }]),
   ['Comisiones: total y marcar como pagadas', async (env, a) => {
     const p = await env.pagina({ usuario: 'vendedora', caja: true });
     await vender(p);

@@ -39,7 +39,7 @@ function abrirAjuste(ctx, p) {
     if (!Number.isInteger(n) || !n) { err.textContent = 'Escribe una cantidad entera distinta de 0'; return; }
     const r = await ctx.almacen.ajustarExistencia(p.sku, n, motivo.value, nota.value.trim());
     if (!r.ok) { err.textContent = 'No se pudo guardar'; return; }
-    v.cerrar(); toast('Ajuste guardado');
+    v.cerrar(); toast(r.offline ? 'Ajuste pendiente de sincronización' : 'Ajuste guardado');
   });
 }
 

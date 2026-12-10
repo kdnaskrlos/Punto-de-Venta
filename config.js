@@ -8,5 +8,6 @@ export const firebaseConfig = {
   storageBucket: "punto-de-venta-comic-shop.firebasestorage.app",
   messagingSenderId: "570684941224",
   appId: "1:570684941224:web:9f90574461665bcf0cb39d",
-  ventasAtomicas: true
+  ventasAtomicas: true,
+  apartadosAtomicos: false
 };

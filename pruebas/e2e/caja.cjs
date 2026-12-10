@@ -33,6 +33,40 @@ casos('caja', [
     a.ok((await texto(p, '.esperado[data-forma="efectivo-usd"] .monto')).includes('20,00'));
     a.ok((await texto(p, '.movimientos')).includes('gasto'));
   }],
+  ['ESC-103: apertura, movimiento, cierre y reapertura locales se anuncian como pendientes', async (env, a) => {
+    const p = await env.pagina({ usuario: 'vendedora', ruta: '/caja' });
+    await p.evaluate(() => {
+      const al = window.__pos.ctx.almacen;
+      for (const metodo of ['abrirCaja', 'movimientoCaja', 'cerrarCaja', 'reabrirCaja']) {
+        const original = al[metodo].bind(al);
+        al[metodo] = async (...args) => ({ ...await original(...args), offline: true });
+      }
+    });
+    const avisos = [];
+    const ultimo = () => p.locator('.toast').last().innerText();
+    await abrirConFondo(p);
+    avisos.push(await ultimo());
+    await p.click('button:has-text("Entrada o salida")');
+    await p.click('#mov-tipo-salida');
+    await p.fill('#mov-monto', '10.000');
+    await p.fill('#mov-motivo', 'gasto');
+    await p.click('#mov-final');
+    await p.waitForFunction(() => document.querySelector('.movimientos')?.textContent.includes('gasto'));
+    avisos.push(await ultimo());
+    await p.click('button:has-text("Cerrar caja")');
+    await p.fill('#contado-efectivo-cop', '40.000');
+    await p.fill('#contado-efectivo-usd', '20');
+    await p.click('#cierre-final');
+    await p.waitForSelector('#cierre-final', { state: 'detached' });
+    avisos.push(await ultimo());
+    await cambiarA(p, 'admin');
+    await p.evaluate(() => { location.hash = '/caja'; });
+    await p.getByRole('button', { name: 'Reabrir', exact: true }).click();
+    await p.waitForFunction(() => !document.querySelector('.caja-cerrada button'));
+    avisos.push(await ultimo());
+    a.deepStrictEqual(avisos, ['Apertura pendiente de sincronización', 'Movimiento pendiente de sincronización',
+      'Cierre pendiente de sincronización', 'Reapertura pendiente de sincronización']);
+  }],
   ['Cierre: 1.500 de faltante es ámbar y pide nota; 6.000 es rojo', async (env, a) => {
     const p = await env.pagina({ usuario: 'vendedora', ruta: '/caja' });
     await abrirConFondo(p);
